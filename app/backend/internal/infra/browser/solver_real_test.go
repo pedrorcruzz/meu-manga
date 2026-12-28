@@ -15,14 +15,32 @@ import (
 	"github.com/go-rod/rod/lib/launcher"
 )
 
-// browserForTest: no Windows usa o Edge/Chrome instalado (o runner do CI tem
-// o Edge); fora dele só roda com MM_REAL_BROWSER_TEST=1 (Chromium do rod).
-func browserForTest(t *testing.T) string {
+// browsersForTest: no Windows roda em CADA navegador instalado, Edge
+// primeiro (o runner do CI tem Edge e Chrome; o bug era no Edge). Fora dele
+// só roda com MM_REAL_BROWSER_TEST=1 (Chromium do rod).
+func browsersForTest(t *testing.T) map[string]string {
+	out := map[string]string{}
 	if runtime.GOOS == "windows" {
-		if bin, ok := launcher.LookPath(); ok {
-			return bin
+		for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LocalAppData")} {
+			if base == "" {
+				continue
+			}
+			for name, rel := range map[string]string{
+				"edge":   `Microsoft\Edge\Application\msedge.exe`,
+				"chrome": `Google\Chrome\Application\chrome.exe`,
+			} {
+				p := filepath.Join(base, rel)
+				if _, ok := out[name]; !ok {
+					if _, err := os.Stat(p); err == nil {
+						out[name] = p
+					}
+				}
+			}
 		}
-		t.Skip("sem Edge/Chrome instalado")
+		if len(out) == 0 {
+			t.Skip("sem Edge/Chrome instalado")
+		}
+		return out
 	}
 	if os.Getenv("MM_REAL_BROWSER_TEST") != "1" {
 		t.Skip("defina MM_REAL_BROWSER_TEST=1 para rodar com um navegador de verdade")
@@ -31,7 +49,8 @@ func browserForTest(t *testing.T) string {
 	if err != nil {
 		t.Skip(err)
 	}
-	return bin
+	out["chromium"] = bin
+	return out
 }
 
 // pressDoneWhenOpen "clica" em Pronto alguns segundos depois da janela abrir.
@@ -55,7 +74,12 @@ func pressDoneWhenOpen(profile string, wait time.Duration) chan struct{} {
 // Windows) o mesmo valor, com o User-Agent do navegador. Roda duas vezes:
 // a 2ª com o perfil já usado.
 func TestSolveReadsCookieFromRealBrowser(t *testing.T) {
-	bin := browserForTest(t)
+	for name, bin := range browsersForTest(t) {
+		t.Run(name, func(t *testing.T) { solveReadsCookie(t, bin) })
+	}
+}
+
+func solveReadsCookie(t *testing.T, bin string) {
 	t.Logf("navegador: %s", bin)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -99,7 +123,12 @@ func TestSolveReadsCookieFromRealBrowser(t *testing.T) {
 
 // Sem cookie (desafio não passou), o erro é o certo, sem travar.
 func TestSolveWithoutCookieRealBrowser(t *testing.T) {
-	bin := browserForTest(t)
+	for name, bin := range browsersForTest(t) {
+		t.Run(name, func(t *testing.T) { solveWithoutCookie(t, bin) })
+	}
+}
+
+func solveWithoutCookie(t *testing.T, bin string) {
 	profile := filepath.Join(t.TempDir(), "verificacao")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
