@@ -72,3 +72,39 @@ jobs:
 
       - name: Build (SPA + type-check)
         run: bun run build
+
+  # Ensaio da release: gera os pacotes nos três sistemas (sem publicar), para um erro
+  # de empacotamento aparecer no PR e não só depois do merge na main.
+  package-check:
+    name: pacote (${{ matrix.os }})
+    needs: [backend-test, frontend-test]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: app/backend/go.mod
+          cache-dependency-path: app/backend/go.sum
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Build da UI e pacote
+        run: |
+          set -euo pipefail
+          (cd app/frontend && bun install --frozen-lockfile && bun run build)
+          cp -R app/frontend/dist/client/. app/backend/internal/infra/webui/dist/
+          mv app/backend/internal/infra/webui/dist/_shell.html app/backend/internal/infra/webui/dist/index.html
+          VERSION="0.0.0-ci" bash scripts/package.sh
+          ls -la dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ensaio-${{ matrix.os }}
+          path: dist/*
+          retention-days: 3
