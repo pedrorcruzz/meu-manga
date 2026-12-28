@@ -21,10 +21,12 @@ import (
 
 // Deps holds everything the HTTP layer serves.
 type Deps struct {
-	Library   *usecase.Library
-	Downloads *usecase.Downloader
-	Settings  *usecase.Settings
-	Events    *usecase.EventBus
+	Library *usecase.Library
+	// Connectors liga/desliga as fontes (tela de Configurações). nil = sem tela.
+	Connectors *usecase.Connectors
+	Downloads  *usecase.Downloader
+	Settings   *usecase.Settings
+	Events     *usecase.EventBus
 	// Session é o gerenciador da sessão Cloudflare (navegadores + cookie colado).
 	Session SessionManager
 	Host    string
@@ -108,6 +110,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/settings", s.getSettings)
 	s.mux.HandleFunc("PUT /api/settings", s.putSettings)
 	s.mux.HandleFunc("POST /api/settings/pick-folder", s.pickFolder)
+	s.mux.HandleFunc("GET /api/connectors", s.listConnectors)
+	s.mux.HandleFunc("PUT /api/connectors", s.setAllConnectors)
+	s.mux.HandleFunc("PUT /api/connectors/{id}", s.setConnector)
+	s.mux.HandleFunc("GET /api/settings/pacing", s.getPacing)
+	s.mux.HandleFunc("PUT /api/settings/pacing", s.putPacing)
 	s.mux.HandleFunc("POST /api/quit", s.quit)
 	s.mux.HandleFunc("GET /api/downloads/{id}/chapters/{idx}/pages", s.listPages)
 	s.mux.HandleFunc("GET /api/downloads/{id}/chapters/{idx}/pages/{name}", s.getPage)
@@ -1154,6 +1161,82 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.settingsPayload())
 }
 
+type connectorReq struct {
+	Enabled *bool `json:"enabled"`
+}
+
+func decodeConnectorReq(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	var req connectorReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return false, false
+	}
+	return *req.Enabled, true
+}
+
+func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Connectors == nil {
+		writeJSON(w, http.StatusOK, []usecase.ConnectorInfo{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Connectors.All())
+}
+
+func (s *Server) setConnector(w http.ResponseWriter, r *http.Request) {
+	on, ok := decodeConnectorReq(w, r)
+	if !ok {
+		return
+	}
+	if s.deps.Connectors == nil {
+		writeError(w, http.StatusNotFound, "connectors unavailable")
+		return
+	}
+	if err := s.deps.Connectors.SetEnabled(r.PathValue("id"), on); err != nil {
+		writeUseErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Connectors.All())
+}
+
+func (s *Server) setAllConnectors(w http.ResponseWriter, r *http.Request) {
+	on, ok := decodeConnectorReq(w, r)
+	if !ok {
+		return
+	}
+	if s.deps.Connectors == nil {
+		writeError(w, http.StatusNotFound, "connectors unavailable")
+		return
+	}
+	if err := s.deps.Connectors.SetAll(on); err != nil {
+		writeUseErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Connectors.All())
+}
+
+func (s *Server) getPacing(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.deps.Settings.Pacing())
+}
+
+type pacingReq struct {
+	ChapterDelayMs int64 `json:"chapterDelayMs"`
+	BatchSize      int   `json:"batchSize"`
+	BatchPauseMs   int64 `json:"batchPauseMs"`
+}
+
+func (s *Server) putPacing(w http.ResponseWriter, r *http.Request) {
+	var req pacingReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if err := s.deps.Settings.SetPacing(req.ChapterDelayMs, req.BatchSize, req.BatchPauseMs); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Settings.Pacing())
+}
+
 func (s *Server) pickFolder(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.deps.Settings.PickDownloadDir(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1176,6 +1259,7 @@ func writeUseErr(w http.ResponseWriter, err error) {
 		errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrNothingToRetry),
+		errors.Is(err, domain.ErrSourceDisabled),
 		errors.Is(err, domain.ErrEditBusy),
 		errors.Is(err, domain.ErrChapterExists):
 		writeError(w, http.StatusConflict, err.Error())

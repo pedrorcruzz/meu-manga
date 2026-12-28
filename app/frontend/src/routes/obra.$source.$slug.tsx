@@ -8,6 +8,7 @@ import {
   Loader2,
   Pencil,
   Search,
+  Turtle,
   X,
 } from 'lucide-react'
 import {
@@ -25,6 +26,7 @@ import { useSessionContext } from '~/context/session'
 import { useAsync } from '~/hooks/useAsync'
 import { useIncremental } from '~/hooks/useIncremental'
 import { setPendingDownload } from '~/lib/pendingDownload'
+import { pacingNotice, usePacing } from '~/lib/pacing'
 import { thumbSrc } from '~/utils/img'
 
 export const Route = createFileRoute('/obra/$source/$slug')({
@@ -204,6 +206,8 @@ function ObraPage() {
     setSelFilter('all')
     setFilter('')
   }
+
+  const pacing = usePacing()
 
   async function submitDownload(chapters: Chapter[], volumes?: VolumeInput[]) {
     if (!data) return
@@ -614,6 +618,32 @@ function ObraPage() {
             >
               Baixar todos
             </button>
+            {/* Aviso do ritmo anti-bloqueio: "baixar todos" (ou uma seleção
+                grande) segue em lotes e demora — melhor saber antes. */}
+            {sortedChapters.length > 0 && (
+              <p className="flex w-full items-start gap-1.5 text-[11px] leading-snug text-amber-200/70">
+                <Turtle
+                  size={12}
+                  className="mt-0.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  {pacingNotice(
+                    selected.size > 0 ? selected.size : sortedChapters.length,
+                    pacing,
+                  )}{' '}
+                  <Link
+                    to="/configuracoes"
+                    className="underline decoration-amber-200/30 underline-offset-2 hover:text-amber-100"
+                  >
+                    Ajustar ritmo
+                  </Link>
+                  .{' '}
+                  {selected.size > 0 ? 'Selecionados' : '“Baixar todos”'}{' '}
+                  segue esse ritmo sozinho — pode deixar rodando.
+                </span>
+              </p>
+            )}
           </div>
         </div>
       )}

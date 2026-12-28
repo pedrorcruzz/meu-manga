@@ -35,6 +35,10 @@ type Job struct {
 	TotalChapters     int           `json:"totalChapters"`
 	CompletedChapters int           `json:"completedChapters"`
 	CreatedAt         time.Time     `json:"createdAt"`
+	// PausedUntil/PauseReason: o job está esperando o ritmo anti-bloqueio
+	// (intervalo entre capítulos ou pausa entre lotes). Nil = não está pausado.
+	PausedUntil *time.Time `json:"pausedUntil,omitempty"`
+	PauseReason string     `json:"pauseReason,omitempty"`
 }
 
 // Pending reports whether the job still has chapters left to download
@@ -58,6 +62,7 @@ const (
 	EventChapterDone  EventType = "chapter_done"
 	EventJobDone      EventType = "job_done"
 	EventError        EventType = "error"
+	EventPause        EventType = "pause"
 )
 
 // Event is a single SSE progress message.

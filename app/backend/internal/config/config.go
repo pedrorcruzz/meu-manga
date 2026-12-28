@@ -19,6 +19,8 @@ type Config struct {
 	MaxWorkers       int           // downloads de capítulos em paralelo
 	DataDir          string        // onde fica o banco do histórico (SQLite)
 	ChapterDelay     time.Duration // espera base entre capítulos (throttle anti rate-limit)
+	BatchSize        int           // capítulos por lote antes da pausa longa
+	BatchPause       time.Duration // pausa longa entre lotes
 	HistoryRetention time.Duration // poda jobs finalizados mais velhos no boot (0 = nunca)
 }
 
@@ -33,7 +35,9 @@ func Load() Config {
 		UserAgent:        os.Getenv("MM_USER_AGENT"),
 		MaxWorkers:       2,
 		DataDir:          env("MM_DATA_DIR", filepath.Join(home, ".meumanga")),
-		ChapterDelay:     time.Duration(envInt("MM_CHAPTER_DELAY_MS", 5000)) * time.Millisecond,
+		ChapterDelay:     time.Duration(envInt("MM_CHAPTER_DELAY_MS", 8000)) * time.Millisecond,
+		BatchSize:        envInt("MM_BATCH_SIZE", 5),
+		BatchPause:       time.Duration(envInt("MM_BATCH_PAUSE_MS", 90000)) * time.Millisecond,
 		HistoryRetention: time.Duration(envInt("MM_HISTORY_RETENTION_DAYS", 30)) * 24 * time.Hour,
 	}
 	return c

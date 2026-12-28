@@ -12,6 +12,8 @@ import (
 var (
 	// ErrSourceNotFound is returned when a source id is unknown to the registry.
 	ErrSourceNotFound = errors.New("source not found")
+	// ErrSourceDisabled: o usuário desativou este conector nas Configurações.
+	ErrSourceDisabled = errors.New("conector desativado nas Configurações")
 	// ErrJobNotFound is returned when a job id is unknown.
 	ErrJobNotFound = errors.New("job not found")
 	// ErrNoSession is returned when no valid browser session is available.
