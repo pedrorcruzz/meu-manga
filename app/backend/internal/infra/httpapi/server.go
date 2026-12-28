@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"meumanga/internal/domain"
+	"meumanga/internal/infra/cookies"
 	"meumanga/internal/infra/imageconv"
+	"meumanga/internal/infra/session"
 	"meumanga/internal/usecase"
 )
 
@@ -22,12 +25,11 @@ type Deps struct {
 	Downloads *usecase.Downloader
 	Settings  *usecase.Settings
 	Events    *usecase.EventBus
-	Session   domain.SessionProvider
-	Host      string
+	// Session é o gerenciador da sessão Cloudflare (navegadores + cookie colado).
+	Session SessionManager
+	Host    string
 	// Gate expõe o bloqueio temporário do site (rate-limit) para o /health.
 	Gate *domain.RateGate
-	// Probe faz uma requisição real leve para checar se a sessão passa o Cloudflare.
-	Probe func(ctx context.Context) bool
 	// Quit encerra o programa (backend + frontend), liberando as portas.
 	Quit func()
 	// Files acessa as páginas já baixadas (preview / apagar).
@@ -40,6 +42,19 @@ type Deps struct {
 	FolderEditor *usecase.FolderEditor
 	// Mounts persiste as montagens de volumes da obra (sobrevivem a fechar o app).
 	Mounts MountStore
+	// UI serve o frontend embutido (SPA) em "/". Nil = só a API.
+	UI http.Handler
+	// Version é a versão do app (mostrada no /api/health).
+	Version string
+}
+
+// SessionManager descreve, checa e ajusta a sessão Cloudflare reaproveitada.
+type SessionManager interface {
+	domain.SessionProvider
+	Status(ctx context.Context) session.Status
+	ReportUserAgent(ua string)
+	SetManual(ctx context.Context, clearance, userAgent string) error
+	ClearManual() error
 }
 
 // MountStore persiste as montagens de volumes (volumes montados na tela da obra).
@@ -74,10 +89,11 @@ func New(deps Deps) *Server {
 }
 
 // Handler returns the CORS-wrapped mux.
-func (s *Server) Handler() http.Handler { return withCORS(s.mux) }
+func (s *Server) Handler() http.Handler { return withGuard(s.mux) }
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/health", s.health)
+	s.mux.HandleFunc("GET /api/ping", s.ping)
 	s.mux.HandleFunc("GET /api/sources", s.sources)
 	s.mux.HandleFunc("GET /api/search", s.search)
 	s.mux.HandleFunc("GET /api/manga/{source}/{slug}/chapters", s.chapters)
@@ -132,6 +148,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/mounts/{source}/{slug}", s.saveMount)
 	s.mux.HandleFunc("DELETE /api/mounts/{source}/{slug}", s.deleteMount)
 	s.mux.HandleFunc("GET /api/events", s.events)
+	// Sessão Cloudflare: UA do navegador que abriu o app e cookie colado à mão.
+	s.mux.HandleFunc("POST /api/session/ua", s.reportUA)
+	s.mux.HandleFunc("POST /api/session/manual", s.setManualSession)
+	s.mux.HandleFunc("DELETE /api/session/manual", s.clearManualSession)
+	if s.deps.UI != nil {
+		s.mux.Handle("/", s.deps.UI)
+	}
 }
 
 // chapterLoc resolve (título, volume, rótulo do capítulo) de um capítulo de um job.
@@ -262,10 +285,10 @@ func (s *Server) renameChapter(w http.ResponseWriter, r *http.Request) {
 
 type coverReq struct {
 	Volume      string `json:"volume"`
-	Chapter     string `json:"chapter"`     // pasta do capítulo ("" = capa do volume, 1º capítulo)
-	Image       string `json:"image"`       // data URL (qualquer formato); convertido para JPEG
-	Mode        string `json:"mode"`        // "insert" (adicionar, empurra páginas) | "replace" (trocar)
-	Width       int    `json:"width"`       // redimensiona para width×height; 0 = mantém original
+	Chapter     string `json:"chapter"` // pasta do capítulo ("" = capa do volume, 1º capítulo)
+	Image       string `json:"image"`   // data URL (qualquer formato); convertido para JPEG
+	Mode        string `json:"mode"`    // "insert" (adicionar, empurra páginas) | "replace" (trocar)
+	Width       int    `json:"width"`   // redimensiona para width×height; 0 = mantém original
 	Height      int    `json:"height"`
 	FormatKind  string `json:"formatKind"`  // "original" | "kindle" | "custom" (para persistir)
 	FormatLabel string `json:"formatLabel"` // rótulo amigável do formato aplicado
@@ -782,30 +805,89 @@ func (s *Server) quit(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ping é a checagem barata (sem tocar no site) usada para detectar uma instância
+// do app já rodando.
+func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"app": "meu-manga", "version": s.deps.Version})
+}
+
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	sess, err := s.deps.Session.Session(r.Context(), s.deps.Host)
-	hasCookie := err == nil && sess.Valid()
-	// valida de verdade: cookie presente E passa numa requisição real
-	valid := hasCookie
-	if hasCookie && s.deps.Probe != nil {
-		valid = s.deps.Probe(r.Context())
-	}
-	detail := "session ok"
-	switch {
-	case !hasCookie:
-		detail = "open " + s.deps.Host + " in your browser and solve Cloudflare once"
-	case !valid:
-		detail = "session expired — revisit " + s.deps.Host + " in your browser to refresh Cloudflare"
-	}
+	st := s.deps.Session.Status(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok",
+		"status":  "ok",
+		"app":     "meu-manga",
+		"version": s.deps.Version,
 		"session": map[string]any{
-			"valid":  valid,
-			"source": s.deps.Host,
-			"detail": detail,
+			"valid":   st.Valid,
+			"source":  s.deps.Host,
+			"reason":  string(st.Reason),
+			"browser": st.Browser,
+			"manual":  st.Manual,
+			"detail":  sessionDetail(st, s.deps.Host),
 		},
 		"block": s.blockStatus(),
 	})
+}
+
+// sessionDetail explica em pt-BR o estado da sessão (mostrado no aviso da UI).
+func sessionDetail(st session.Status, host string) string {
+	in := ""
+	if st.Browser != "" && st.Browser != "manual" {
+		in = " (" + st.Browser + ")"
+	}
+	switch st.Reason {
+	case cookies.ReasonOK:
+		return "sessão ok"
+	case cookies.ReasonExpired:
+		return "o cookie do Cloudflare venceu" + in + " — abra " + host + " de novo e passe o desafio"
+	case cookies.ReasonAppBound:
+		return "o " + st.Browser + " no Windows protege os cookies (criptografia App-Bound) e outros programas não conseguem ler — use Brave, Opera ou Vivaldi, ou cole o cookie manualmente"
+	case cookies.ReasonLocked:
+		return "o " + st.Browser + " está aberto e travando o arquivo de cookies — feche o navegador por completo (inclusive da bandeja)"
+	case cookies.ReasonNoKey, cookies.ReasonDecrypt:
+		return "não consegui ler os cookies do " + st.Browser + " — tente outro navegador ou cole o cookie manualmente"
+	case cookies.ReasonRejected:
+		return "achei o cookie" + in + ", mas o site recusou — passe o desafio de novo em " + host + " ou cole o cookie manualmente"
+	case cookies.ReasonManualBad:
+		return "o cookie colado não vale mais — cole um novo ou remova para voltar a ler do navegador"
+	}
+	return "abra " + host + " no seu navegador e passe o desafio uma vez"
+}
+
+func (s *Server) reportUA(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UserAgent string `json:"userAgent"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	s.deps.Session.ReportUserAgent(body.UserAgent)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) setManualSession(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Clearance string `json:"cfClearance"`
+		UserAgent string `json:"userAgent"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if err := s.deps.Session.SetManual(r.Context(), body.Clearance, body.UserAgent); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	s.health(w, r)
+}
+
+func (s *Server) clearManualSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.deps.Session.ClearManual(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // blockStatus descreve o bloqueio temporário ativo (rate-limit do site), ou nil.

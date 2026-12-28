@@ -2,13 +2,13 @@
 
 ## The rule
 
-Minimum **90%** test coverage on the backend, enforced by `make test` (it fails
-the build below the threshold). Aim higher on pure logic (`domain`, `usecase`,
-parsers, cookie crypto, storage).
+Tests live next to the code (`*_test.go`, versioned) and run in CI on Linux,
+Windows and macOS. The target is **90%** coverage on the pure packages.
 
 ```
-make test    # go test ./... -coverprofile, then asserts total >= 90%
-make cover   # opens the HTML coverage report
+make test        # go test ./...
+make cover-gate  # coverage on pure packages, fails below 90%
+make cover       # opens the HTML coverage report
 ```
 
 ## Strategy

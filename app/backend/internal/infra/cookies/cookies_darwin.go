@@ -12,30 +12,33 @@ import (
 func osBrowsers(home string) []Browser {
 	base := filepath.Join(home, "Library", "Application Support")
 	return []Browser{
-		{"Dia", filepath.Join(base, "Dia", "User Data"), "Dia Safe Storage"},
-		{"Google Chrome", filepath.Join(base, "Google", "Chrome"), "Chrome Safe Storage"},
-		{"Brave", filepath.Join(base, "BraveSoftware", "Brave-Browser"), "Brave Safe Storage"},
-		{"Microsoft Edge", filepath.Join(base, "Microsoft Edge"), "Microsoft Edge Safe Storage"},
-		{"Vivaldi", filepath.Join(base, "Vivaldi"), "Vivaldi Safe Storage"},
-		{"Opera", filepath.Join(base, "com.operasoftware.Opera"), "Opera Safe Storage"},
-		{"Arc", filepath.Join(base, "Arc", "User Data"), "Arc"},
-		{"Chromium", filepath.Join(base, "Chromium"), "Chromium Safe Storage"},
+		{"Dia", filepath.Join(base, "Dia", "User Data"), "Dia Safe Storage", KindOther},
+		{"Google Chrome", filepath.Join(base, "Google", "Chrome"), "Chrome Safe Storage", KindChrome},
+		{"Brave", filepath.Join(base, "BraveSoftware", "Brave-Browser"), "Brave Safe Storage", KindChrome},
+		{"Microsoft Edge", filepath.Join(base, "Microsoft Edge"), "Microsoft Edge Safe Storage", KindEdge},
+		{"Vivaldi", filepath.Join(base, "Vivaldi"), "Vivaldi Safe Storage", KindOther},
+		{"Opera", filepath.Join(base, "com.operasoftware.Opera"), "Opera Safe Storage", KindOpera},
+		{"Opera GX", filepath.Join(base, "com.operasoftware.OperaGX"), "Opera Safe Storage", KindOpera},
+		{"Arc", filepath.Join(base, "Arc", "User Data"), "Arc", KindChrome},
+		{"Chromium", filepath.Join(base, "Chromium"), "Chromium Safe Storage", KindChrome},
 	}
 }
 
 var defaultPasswordFn = keychainPassword
 
-// browserKey deriva a chave AES a partir da senha do Keychain (PBKDF2, 1003 iter).
-func browserKey(b Browser, passwordFn func(string) (string, error)) ([]byte, error) {
+// newDecrypter deriva a chave AES a partir da senha do Keychain (PBKDF2, 1003
+// iterações); os valores v10 são AES-128-CBC.
+func newDecrypter(b Browser, passwordFn func(string) (string, error)) (decryptFunc, error) {
 	pw, err := passwordFn(b.Keychain)
 	if err != nil || pw == "" {
 		return nil, errNoKey
 	}
-	return DeriveKey(pw, 1003) // macOS: 1003 iterações
+	key, err := DeriveKey(pw, 1003)
+	if err != nil {
+		return nil, err
+	}
+	return func(enc []byte, meta int) ([]byte, error) { return DecryptCBC(enc, key, meta) }, nil
 }
-
-// decryptValue no macOS: v10 = AES-128-CBC.
-func decryptValue(enc, key []byte) ([]byte, error) { return DecryptCBC(enc, key) }
 
 // keychainPassword lê a senha "Safe Storage" do Keychain do macOS.
 func keychainPassword(service string) (string, error) {
@@ -45,3 +48,5 @@ func keychainPassword(service string) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+func isLockErr(error) bool { return false }

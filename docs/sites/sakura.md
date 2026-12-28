@@ -10,21 +10,15 @@ The whole site is behind Cloudflare Turnstile. Automated browsers (rod,
 Playwright) are fingerprinted and loop on the challenge forever, even with a
 manual solve — the binary does not matter. We never solve it programmatically.
 
-Instead the user solves it **once** in their real browser (Dia, Chromium 150).
-That mints two cookies in Dia's store which the backend reuses:
+Instead the user solves it **once** in their real browser (any Chromium). That
+mints the cookies the backend reuses:
 
 - `cf_clearance` — the Cloudflare clearance (bound to IP + User-Agent).
-- `PHPSESSID` — the site session.
+- `PHPSESSID` — the site session (optional for search).
 
-Reading them: `infra/cookies` opens Dia's SQLite cookie DB
-(`~/Library/Application Support/Dia/User Data/Default/Cookies`), decrypts the
-`v10` values — key = `PBKDF2-SHA1(keychain "Dia Safe Storage", salt "saltysalt",
-1003 iters, 16 bytes)`, AES-128-CBC, IV = 16 spaces — and strips the 32-byte
-SHA256 domain-hash prefix Chromium 150 prepends.
-
-User-Agent that matches the clearance:
-`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
-Gecko) Chrome/150.0.0.0 Safari/537.36`.
+Reading them is `infra/cookies` (per-OS key + decryption, newest cookie wins) and
+matching the User-Agent is `infra/session` (probes UA candidates against the
+search endpoint) — see [architecture.md](../architecture.md#cloudflare-strategy-why-a-browser).
 
 ## Search — plain HTTP
 

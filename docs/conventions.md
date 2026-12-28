@@ -20,7 +20,7 @@
   - `usecase` imports only `domain`.
   - `adapter` / `infra` implement domain ports; site detail stays in the adapter.
 - Constructors return concrete types or interfaces named `New...`. Wire
-  everything in `cmd/server` (composition root), not in package `init`.
+  everything in `internal/app` (composition root), not in package `init`.
 - Errors: wrap with context (`fmt.Errorf("...: %w", err)`); sentinel errors in
   `domain/errors.go`. Never panic in library code; the composition root may
   `log.Fatal` on unrecoverable startup errors.
@@ -41,12 +41,13 @@
 
 ## Testing
 
-- Minimum **90%** coverage, enforced by `make test`. See [testing.md](testing.md).
+- `make test` runs the suite; `make cover-gate` enforces **90%** on the pure
+  packages. See [testing.md](testing.md).
 - Table-driven tests in Go. Mock ports (browser, cookies, http) — never hit the
   live site in unit tests.
 
 ## Adding a site
 
-Follow the `add-site` skill: recon → adapter package → register in `cmd/server`
+Follow the `add-site` skill: recon → adapter package → register in `internal/app`
 → tests ≥90% → `docs/sites/<name>.md`. Never leak the new site's quirks outside
 its adapter package.

@@ -37,11 +37,11 @@ export function QuitButton() {
           Você já pode fechar esta aba
         </p>
         <p className="retro-title mt-3 text-xs uppercase tracking-[0.2em] text-neutral-600">
-          Para reiniciar, rode{' '}
+          Para abrir de novo, é só abrir o Meu Mangá (ou rodar{' '}
           <code className="rounded bg-neutral-900 px-1.5 py-0.5 text-neutral-300">
             make
-          </code>{' '}
-          no terminal
+          </code>
+          )
         </p>
       </div>,
       document.body,

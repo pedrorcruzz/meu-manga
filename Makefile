@@ -1,17 +1,30 @@
 # Meu Mangá — orquestração de dev.
-# Backend Go em :8080, frontend TanStack em :3000.
+# Um binário só: o backend Go serve a API e a UI (SPA embutida) em 127.0.0.1:8080.
+# Em dev (make localhost), o Vite roda em :3000 com HMR e faz proxy de /api.
 
 BACKEND_DIR := app/backend
 FRONTEND_DIR := app/frontend
+WEBUI_DIST := $(BACKEND_DIR)/internal/infra/webui/dist
 RUN_DIR := .run
+BIN_DIR := $(BACKEND_DIR)/bin
 COVER_MIN := 90
 
 GO ?= go
 BUN ?= bun
+VERSION ?= $(shell cat VERSION 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
 
 # Deixa go/bun recém-instalados (tarball oficial em /usr/local/go, bun em ~/.bun)
 # no PATH já nesta execução do make, sem precisar reabrir o terminal.
 export PATH := /usr/local/go/bin:$(HOME)/.bun/bin:$(PATH)
+
+ifeq ($(OS),Windows_NT)
+	EXE := .exe
+else
+	EXE :=
+endif
+BIN := $(BIN_DIR)/meumanga$(EXE)
+URL := http://localhost:8080
 
 .DEFAULT_GOAL := start
 
@@ -21,7 +34,7 @@ help: ## Lista os comandos disponíveis
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: tools
-tools: ## Garante go (versão do go.mod), node, bun e libs do Chromium (macOS/Linux)
+tools: ## Garante go (versão do go.mod), node, bun e libs do Chromium (Linux)
 	@bash scripts/install-tools.sh
 
 .PHONY: deps
@@ -33,79 +46,80 @@ deps: tools ## Garante o toolchain e baixa as dependências só se ainda não es
 	@echo "→ garantindo dependências do backend…"
 	@cd $(BACKEND_DIR) && $(GO) mod download
 
-.PHONY: start
-start: $(RUN_DIR) deps ## Instala deps (se preciso), compila e sobe backend + frontend e abre o navegador
+.PHONY: ui
+ui: ## Compila o frontend (SPA) e copia para dentro do backend (embed)
 	@echo "→ compilando frontend…"
+	@mkdir -p $(RUN_DIR)
 	@cd $(FRONTEND_DIR) && $(BUN) run build > ../../$(RUN_DIR)/build.log 2>&1 || { echo "✗ build do frontend falhou — veja $(RUN_DIR)/build.log"; exit 1; }
-	@echo "→ subindo backend (:8080)…"
-	@cd $(BACKEND_DIR) && $(GO) run ./cmd/server > ../../$(RUN_DIR)/backend.log 2>&1 & echo $$! > $(RUN_DIR)/backend.pid
-	@echo "→ subindo frontend (:3000)…"
-	@cd $(FRONTEND_DIR) && PORT=3000 node .output/server/index.mjs > ../../$(RUN_DIR)/frontend.log 2>&1 & echo $$! > $(RUN_DIR)/frontend.pid
-	@echo "→ aguardando o backend ficar pronto (:8080)…"
-	@for i in $$(seq 1 60); do curl -sf -o /dev/null http://localhost:8080/api/health && break; sleep 1; done
-	@echo "→ aguardando o frontend subir (:3000)…"
-	@for i in $$(seq 1 40); do curl -s -o /dev/null http://localhost:3000 && break; sleep 1; done
-	@echo "✓ app em http://localhost:3000 — abrindo no navegador…"
-	@open http://localhost:3000 2>/dev/null || xdg-open http://localhost:3000 2>/dev/null || true
+	@find $(WEBUI_DIST) -mindepth 1 ! -name .gitkeep -exec rm -rf {} + 2>/dev/null || true
+	@cp -R $(FRONTEND_DIR)/dist/client/. $(WEBUI_DIST)/
+	@mv $(WEBUI_DIST)/_shell.html $(WEBUI_DIST)/index.html
+
+.PHONY: build
+build: ui ## Compila o app (binário único com a UI embutida) em app/backend/bin
+	@echo "→ compilando backend…"
+	@cd $(BACKEND_DIR) && $(GO) build -ldflags "$(LDFLAGS)" -o bin/meumanga$(EXE) ./cmd/meumanga
+	@echo "✓ $(BIN)"
+
+.PHONY: start
+start: $(RUN_DIR) deps build ## Instala deps (se preciso), compila, sobe o app e abre o navegador
+	@if curl -sf -o /dev/null $(URL)/api/ping; then echo "✓ já está rodando em $(URL)"; else \
+		echo "→ subindo (:8080)…"; \
+		MM_NO_TRAY=1 nohup $(BIN) > $(RUN_DIR)/app.log 2>&1 < /dev/null & echo $$! > $(RUN_DIR)/app.pid; \
+		for i in $$(seq 1 30); do curl -sf -o /dev/null $(URL)/api/ping && break; sleep 1; done; \
+		echo "✓ app em $(URL)"; \
+	fi
+
+.PHONY: app
+app: build ## Compila e abre o app com o ícone na bandeja (como o executável da release)
+	@$(BIN)
 
 .PHONY: stop
-stop: ## Para backend + frontend
-	@-for name in backend frontend; do \
+stop: ## Encerra o app (e o Vite, se estiver em dev) e libera as portas
+	@-curl -sf -o /dev/null -X POST $(URL)/api/quit && echo "→ pedi para o app encerrar" || true
+	@-for name in app backend frontend; do \
 		if [ -f $(RUN_DIR)/$$name.pid ]; then \
 			pid=$$(cat $(RUN_DIR)/$$name.pid); \
-			echo "→ parando $$name (pid $$pid)"; \
 			pkill -TERM -P $$pid 2>/dev/null; kill $$pid 2>/dev/null; \
 			rm -f $(RUN_DIR)/$$name.pid; \
 		fi; \
-	done
-	@-pkill -f 'cmd/server' 2>/dev/null; pkill -f 'exe/server' 2>/dev/null; pkill -f 'vite dev' 2>/dev/null; pkill -f '.output/server' 2>/dev/null; true
-	@# fallback confiável: mata quem estiver ocupando as portas 8080/3000
-	@-for port in 8080 3000; do \
-		pids=$$(lsof -ti tcp:$$port 2>/dev/null); \
-		[ -n "$$pids" ] && kill $$pids 2>/dev/null; \
 	done; true
-	@# apaga os artefatos de build para não ocupar espaço
-	@-rm -rf $(FRONTEND_DIR)/.output $(FRONTEND_DIR)/.nitro $(FRONTEND_DIR)/dist 2>/dev/null; true
+	@-pkill -f 'vite dev' 2>/dev/null; true
 	@echo "✓ parado"
 
 .PHONY: localhost
-localhost: $(RUN_DIR) deps ## Igual ao start, mas em modo dev (Vite HMR, sem build)
+localhost: $(RUN_DIR) deps ## Modo dev: backend (go run) + Vite com HMR em :3000
 	@echo "→ subindo backend (:8080)…"
-	@cd $(BACKEND_DIR) && $(GO) run ./cmd/server > ../../$(RUN_DIR)/backend.log 2>&1 & echo $$! > $(RUN_DIR)/backend.pid
+	@cd $(BACKEND_DIR) && MM_NO_TRAY=1 MM_NO_BROWSER=1 nohup $(GO) run ./cmd/meumanga > ../../$(RUN_DIR)/backend.log 2>&1 < /dev/null & echo $$! > $(RUN_DIR)/backend.pid
 	@echo "→ subindo frontend em dev (:3000)…"
-	@cd $(FRONTEND_DIR) && $(BUN) run dev > ../../$(RUN_DIR)/frontend.log 2>&1 & echo $$! > $(RUN_DIR)/frontend.pid
-	@echo "→ aguardando o backend ficar pronto (:8080)…"
-	@for i in $$(seq 1 60); do curl -sf -o /dev/null http://localhost:8080/api/health && break; sleep 1; done
-	@echo "→ aguardando o frontend subir (:3000)…"
+	@cd $(FRONTEND_DIR) && nohup $(BUN) run dev > ../../$(RUN_DIR)/frontend.log 2>&1 < /dev/null & echo $$! > $(RUN_DIR)/frontend.pid
+	@for i in $$(seq 1 60); do curl -sf -o /dev/null $(URL)/api/ping && break; sleep 1; done
 	@for i in $$(seq 1 40); do curl -s -o /dev/null http://localhost:3000 && break; sleep 1; done
 	@echo "✓ dev em http://localhost:3000 (HMR) — abrindo no navegador…"
-	@open http://localhost:3000 2>/dev/null || xdg-open http://localhost:3000 2>/dev/null || true
+	@open http://localhost:3000 2>/dev/null || xdg-open http://localhost:3000 2>/dev/null || start http://localhost:3000 2>/dev/null || true
 
 .PHONY: dev
 dev: localhost ## Alias de localhost
 
 .PHONY: install
 install: tools ## Instala o toolchain (se preciso) e baixa as dependências do backend e frontend
-	@echo "→ baixando dependências do backend…"
 	@cd $(BACKEND_DIR) && $(GO) mod download
-	@echo "→ baixando dependências do frontend…"
 	@cd $(FRONTEND_DIR) && $(BUN) install
 	@echo "✓ dependências instaladas"
 
-.PHONY: build
-build: ## Compila o binário do backend
-	@cd $(BACKEND_DIR) && $(GO) build -o bin/mm-server ./cmd/server
-	@echo "✓ $(BACKEND_DIR)/bin/mm-server"
+.PHONY: package
+package: ui ## Gera o pacote da release para este sistema em dist/ (zip, dmg ou AppImage)
+	@VERSION=$(VERSION) bash scripts/package.sh
 
 .PHONY: test
-test: test-go ## Roda todos os testes com cobertura
+test: ## Roda os testes do backend
+	@cd $(BACKEND_DIR) && $(GO) test ./...
 
-.PHONY: test-go
-test-go: ## Testa o backend e exige cobertura >= 90% (pacotes puros; IO shells excluídos)
+.PHONY: cover-gate
+cover-gate: ## Testa o backend e exige cobertura >= 90% (pacotes puros; IO shells excluídos)
 	@cd $(BACKEND_DIR) && $(GO) test ./... -coverprofile=coverage.out -covermode=atomic
-	@# Filtra pacotes que precisam de browser/OS real (outro dev os cobre via integration tags)
 	@cd $(BACKEND_DIR) && \
-		grep -v -E 'meumanga/(cmd/|internal/infra/(browser|dialog|httpclient|jobstore)/|internal/adapter/sakura/sakura\.go)' \
+		grep -v -E 'meumanga/(cmd/|assets/|internal/app/|internal/infra/(browser|dialog|httpclient|jobstore|opener)/|internal/adapter/sakura/sakura\.go)' \
 		coverage.out > coverage-pure.out; \
 		total=$$($(GO) tool cover -func=coverage-pure.out | awk '/^total:/ {print substr($$3, 1, length($$3)-1)}'); \
 		echo "cobertura total (pacotes puros): $$total%"; \
@@ -113,25 +127,27 @@ test-go: ## Testa o backend e exige cobertura >= 90% (pacotes puros; IO shells e
 	@echo "✓ cobertura OK"
 
 .PHONY: cover
-cover: test-go ## Abre o relatório de cobertura no navegador
-	@cd $(BACKEND_DIR) && $(GO) tool cover -html=coverage.out
+cover: ## Abre o relatório de cobertura no navegador
+	@cd $(BACKEND_DIR) && $(GO) test ./... -coverprofile=coverage.out && $(GO) tool cover -html=coverage.out
 
 .PHONY: fmt
 fmt: ## Formata o código Go e do frontend
 	@cd $(BACKEND_DIR) && $(GO) fmt ./...
-	@cd $(FRONTEND_DIR) && $(BUN) run prettier --write src 2>/dev/null || true
+	@cd $(FRONTEND_DIR) && $(BUN) x prettier --write src 2>/dev/null || true
 
 .PHONY: tidy
 tidy: ## Ajusta go.mod/go.sum
 	@cd $(BACKEND_DIR) && $(GO) mod tidy
 
 .PHONY: check
-check: ## Type-check do frontend
-	@cd $(FRONTEND_DIR) && $(BUN) run tsc --noEmit
+check: ## go vet + type-check do frontend
+	@cd $(BACKEND_DIR) && $(GO) vet ./...
+	@cd $(FRONTEND_DIR) && $(BUN) x tsc --noEmit
 
 .PHONY: clean
 clean: stop ## Remove artefatos de build e PIDs
-	@rm -rf $(RUN_DIR) $(BACKEND_DIR)/bin $(BACKEND_DIR)/coverage.out
+	@rm -rf $(RUN_DIR) $(BIN_DIR) dist $(BACKEND_DIR)/coverage*.out $(FRONTEND_DIR)/dist
+	@find $(WEBUI_DIST) -mindepth 1 ! -name .gitkeep -exec rm -rf {} + 2>/dev/null || true
 	@echo "✓ limpo"
 
 $(RUN_DIR):

@@ -1,7 +1,9 @@
 # Architecture
 
-Meu Mangá is a local, single-user manga downloader. The backend is a Go
-service following **Clean Architecture**; the frontend is a TanStack Start SPA.
+Meu Mangá is a local, single-user manga downloader shipped as **one binary**
+per OS (Windows `.exe`, macOS `.app`, Linux AppImage). The backend is a Go
+service following **Clean Architecture**; the frontend is a TanStack Start SPA
+that is built statically and embedded in the binary (`infra/webui`).
 
 ## Layers
 
@@ -11,8 +13,9 @@ Dependencies point inward only. Inner layers never import outer ones.
 domain      Entities + ports (interfaces). No third-party imports.
 usecase     Application logic. Depends only on domain.
 adapter     Site adapters (one package per site) + the registry.
-infra       IO: browser (rod), cookies (Dia), http client, storage, http API.
-cmd/server  Composition root — wires everything and starts the server.
+infra       IO: browser (rod), cookies, session, http client, storage, http API, webui.
+app         Composition root — wires everything (internal/app).
+cmd/meumanga  Desktop entry point: tray icon, opens the browser, single instance.
 ```
 
 - **domain** — `Manga`, `Chapter`, `Page`, `Job`, `Event`, and the ports:
@@ -25,8 +28,11 @@ cmd/server  Composition root — wires everything and starts the server.
   use cases. Normalization happens here: whatever a site returns is mapped to
   the domain types so every source looks identical upstream.
 - **infra** — concrete implementations: `browser` (headless Chromium via rod),
-  `cookies` (reads + decrypts the Dia cookie store), `httpclient` (Chrome TLS
-  fingerprint), `storage` (writes JPGs), `httpapi` (REST + SSE).
+  `cookies` (finds + decrypts `cf_clearance` in any installed Chromium),
+  `session` (picks the cookie + the User-Agent the site accepts with it, or a
+  pasted cookie), `httpclient` (Chrome TLS fingerprint), `storage` (writes
+  JPGs), `httpapi` (REST + SSE + localhost guard), `webui` (embedded SPA),
+  `opener` (default browser), `dialog` (native folder picker).
 
 ## The Source contract
 
@@ -50,7 +56,7 @@ to `sink` as its bytes arrive, in order — the use case saves + reports progres
 
 The registry maps `source id → Source`. Use cases look up a source by id and
 call it; they only ever see domain types. Adding a site = implement `Source` +
-`registry.Register(newAdapter(...))` in `cmd/server`.
+`registry.Register(newAdapter(...))` in `internal/app`.
 
 ## Cloudflare strategy (why a browser)
 
@@ -58,29 +64,49 @@ Sakura sits behind Cloudflare Turnstile. CDP automation (rod/Playwright) is
 fingerprinted and loops forever even with a manual solve — the browser binary
 does not matter. So we do **not** try to beat the challenge with automation.
 
-Instead we reuse the session from the user's real browser (**Dia**, Chromium
-150):
+Instead we reuse the session from the user's real browser (any Chromium:
+Chrome, Edge, Brave, Opera/Opera GX, Vivaldi, Arc, Dia, Chromium):
 
-1. The user solves Turnstile once by visiting the site in Dia. This mints
-   `cf_clearance` + `PHPSESSID` cookies in Dia's cookie store.
-2. `infra/cookies` reads and decrypts them (Chromium v10 / macOS Keychain).
-3. **Search** and other static requests use `infra/httpclient` — a Go HTTP
+1. The user solves Turnstile once by visiting the site in their browser. This
+   mints `cf_clearance` (+ `PHPSESSID`) in that browser's cookie store.
+2. `infra/cookies` scans every installed Chromium and profile (including the
+   profile-less root used by Opera), skips expired cookies, picks the **most
+   recent** `cf_clearance` and decrypts only that one (macOS Keychain / Linux
+   Secret Service + `peanuts` / Windows DPAPI + AES-GCM). The 32-byte domain
+   hash prefix is stripped only when the DB `meta.version >= 24`.
+   Windows Chrome 127+ / Edge use **App-Bound Encryption (`v20`)**, which no
+   other program can open; that is reported as `app_bound` and the UI offers
+   another browser or pasting the cookie by hand.
+3. `cf_clearance` is bound to the **User-Agent** that solved it. `infra/session`
+   builds candidates — the UA derived from the browser's `Last Version` file and
+   OS, the UA reported by the browser that opened the app
+   (`POST /api/session/ua`), and a default — probes the search endpoint with each
+   and caches the one that gets `200`. `MM_USER_AGENT` forces a single UA.
+4. **Search** and other static requests use `infra/httpclient` — a Go HTTP
    client with a Chrome TLS fingerprint (`bogdanfinn/tls-client`) carrying the
-   cookie + matching User-Agent. This passes Cloudflare directly.
-4. **Chapter listing + reader** need anti-scraping tokens the site's JS
-   generates. `infra/browser` launches headless Chromium, injects the same
-   cookie, and lets the page's own JS run. Image bytes are captured via the
-   CDP **Fetch domain at the response stage** (page images become `blob:` URLs,
-   so the network body must be intercepted, not re-fetched).
+   cookie + matching User-Agent. A real `403` invalidates the cached session.
+5. **Chapter listing + reader** need anti-scraping tokens the site's JS
+   generates. `infra/browser` launches headless Chromium (the installed one when
+   found), injects the same cookie + UA, and lets the page's own JS run. Image
+   bytes are captured via the CDP **Fetch domain at the response stage**.
 
-When `cf_clearance` expires, the user revisits the site in Dia to refresh; the
-backend re-reads it. See [sites/sakura.md](sites/sakura.md) for the full map.
+When `cf_clearance` expires, the user revisits the site to refresh; the backend
+re-reads it within seconds. See [sites/sakura.md](sites/sakura.md).
 
-## HTTP + SSE API (`:8080`)
+## HTTP + SSE API (`127.0.0.1:8080`)
+
+The server only listens on loopback. `httpapi/guard.go` also rejects a non-local
+`Host` (DNS rebinding), a non-local `Origin` and cross-site requests to `/api`
+without one, so a website open in the browser cannot drive the local API.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/health` | `{status, session:{valid, source, detail}}` |
+| GET | `/api/ping` | `{app, version}` — cheap liveness check (single instance) |
+| GET | `/api/health` | `{status, version, session:{valid, source, reason, browser, manual, detail}, block}` |
+| POST | `/api/session/ua` | body `{userAgent}` — UA of the browser that opened the app |
+| POST | `/api/session/manual` | body `{cfClearance, userAgent}` — paste a cookie (probed before saving) |
+| DELETE | `/api/session/manual` | drop the pasted cookie |
+| POST | `/api/quit` | shuts the app down (same as **Sair** in the tray) |
 | GET | `/api/sources` | `[{id, name}]` |
 | GET | `/api/search?source=&q=` | `[{source, mangaId, slug, title, thumbUrl, rating, status, demographic, year, url}]` |
 | GET | `/api/manga/{source}/{slug}/chapters` | `{manga, chapters:[{id, number, title, url, date}]}` |
@@ -123,11 +149,21 @@ downloads to reduce how often the block triggers.
 
 ## Frontend
 
-TanStack Start (React 19). Routes: search (`/`), obra detail
-(`/obra/$source/$slug`), downloads (`/downloads`). It talks to the backend
-through a Vite dev proxy (`/api`, `/events` → `:8080`), consumes the SSE stream
-for live progress, and shows a session badge driven by `/api/health`. Open the
-app in Dia so Cloudflare-protected thumbnails render.
+TanStack Start (React 19) in **SPA mode**: `vite build` emits static files
+(`dist/client`), copied into `app/backend/internal/infra/webui/dist` and embedded
+with `go:embed`; unknown routes fall back to `index.html`. The client calls the
+API on the same origin. In dev (`make localhost`) Vite serves on `:3000` with HMR
+and proxies `/api` to the backend. It consumes the SSE stream for live progress
+and shows a session badge/banner driven by `/api/health`.
+
+## Desktop app & release
+
+`cmd/meumanga` starts the server, opens the default browser and shows a tray
+icon (`fyne.io/systray`) with **Abrir** and **Sair**. A second launch just opens
+the browser on the running instance (`/api/ping`). Logs go to
+`~/.meumanga/meumanga.log`. `scripts/package.sh` builds the per-OS package; the
+`release` workflow runs it on Windows, macOS and Linux runners on every push to
+`main` and publishes a GitHub Release tagged from `VERSION`.
 
 ## Data flow (download)
 

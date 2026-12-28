@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Meu Mangá
+Comment=Baixador local de mangás
+Exec=meumanga
+Icon=meumanga
+Terminal=false
+Categories=Utility;Network;
