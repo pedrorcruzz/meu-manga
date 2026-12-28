@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 
 	"meumanga/internal/domain"
 
@@ -13,18 +14,25 @@ import (
 	"github.com/bogdanfinn/tls-client/profiles"
 )
 
+// invalidator é implementado pelo gerenciador de sessão: um 403 real faz ele
+// reprovar o cookie na próxima chamada, em vez de esperar o cache vencer.
+type invalidator interface{ Invalidate() }
+
 // Client is a Chrome-fingerprinted HTTP client that replays the browser session.
 type Client struct {
-	host    string
+	host  string
+	inner tls_client.HttpClient
+
+	mu      sync.RWMutex
 	session domain.SessionProvider
-	inner   tls_client.HttpClient
 }
 
-// New builds a Client for the given host using its reused session.
+// New builds a Client for the given host. The session provider can be set later
+// with SetSession (o gerenciador de sessão usa este client no próprio probe).
 func New(host string, session domain.SessionProvider) (*Client, error) {
 	inner, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(),
 		tls_client.WithTimeoutSeconds(30),
-		tls_client.WithClientProfile(profiles.Chrome_146),
+		tls_client.WithClientProfile(profiles.Chrome_150),
 	)
 	if err != nil {
 		return nil, err
@@ -32,12 +40,36 @@ func New(host string, session domain.SessionProvider) (*Client, error) {
 	return &Client{host: host, session: session, inner: inner}, nil
 }
 
-// Get fetches url with the session cookies + user-agent applied.
+// SetSession troca o provedor de sessão usado por Get.
+func (c *Client) SetSession(p domain.SessionProvider) {
+	c.mu.Lock()
+	c.session = p
+	c.mu.Unlock()
+}
+
+// Get fetches url with the current session cookies + user-agent applied.
 func (c *Client) Get(ctx context.Context, url string) ([]byte, int, error) {
-	sess, err := c.session.Session(ctx, c.host)
+	c.mu.RLock()
+	provider := c.session
+	c.mu.RUnlock()
+	if provider == nil {
+		return nil, 0, domain.ErrNoSession
+	}
+	sess, err := provider.Session(ctx, c.host)
 	if err != nil {
 		return nil, 0, err
 	}
+	body, status, err := c.Do(ctx, sess, url)
+	if err == nil && status == 403 {
+		if inv, ok := provider.(invalidator); ok {
+			inv.Invalidate()
+		}
+	}
+	return body, status, err
+}
+
+// Do fetches url with an explicit session (usado pelo probe da sessão).
+func (c *Client) Do(ctx context.Context, sess domain.Session, url string) ([]byte, int, error) {
 	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, err

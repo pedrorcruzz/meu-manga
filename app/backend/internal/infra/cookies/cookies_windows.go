@@ -3,17 +3,16 @@
 package cookies
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 	"unsafe"
 )
 
-// osBrowsers lista os navegadores Chromium no Windows (%LOCALAPPDATA%).
+// osBrowsers lista os navegadores Chromium no Windows (%LOCALAPPDATA%/%APPDATA%).
 func osBrowsers(home string) []Browser {
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
@@ -24,21 +23,42 @@ func osBrowsers(home string) []Browser {
 		roaming = filepath.Join(home, "AppData", "Roaming")
 	}
 	return []Browser{
-		{"Google Chrome", filepath.Join(local, "Google", "Chrome", "User Data"), ""},
-		{"Microsoft Edge", filepath.Join(local, "Microsoft", "Edge", "User Data"), ""},
-		{"Brave", filepath.Join(local, "BraveSoftware", "Brave-Browser", "User Data"), ""},
-		{"Chromium", filepath.Join(local, "Chromium", "User Data"), ""},
-		{"Vivaldi", filepath.Join(local, "Vivaldi", "User Data"), ""},
-		{"Opera", filepath.Join(roaming, "Opera Software", "Opera Stable"), ""},
+		{"Brave", filepath.Join(local, "BraveSoftware", "Brave-Browser", "User Data"), "", KindChrome},
+		{"Opera GX", filepath.Join(roaming, "Opera Software", "Opera GX Stable"), "", KindOpera},
+		{"Opera", filepath.Join(roaming, "Opera Software", "Opera Stable"), "", KindOpera},
+		{"Vivaldi", filepath.Join(local, "Vivaldi", "User Data"), "", KindOther},
+		{"Google Chrome", filepath.Join(local, "Google", "Chrome", "User Data"), "", KindChrome},
+		{"Microsoft Edge", filepath.Join(local, "Microsoft", "Edge", "User Data"), "", KindEdge},
+		{"Chromium", filepath.Join(local, "Chromium", "User Data"), "", KindChrome},
 	}
 }
 
 // no Windows a chave vem do Local State (DPAPI), não do Keychain.
 var defaultPasswordFn func(string) (string, error)
 
-// browserKey no Windows: lê a chave AES do Local State (protegida por DPAPI).
-func browserKey(b Browser, _ func(string) (string, error)) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(b.DataDir, "Local State"))
+// newDecrypter no Windows: a chave AES-256 fica no Local State, protegida por
+// DPAPI. v10/v11 = AES-256-GCM; v20 (App-Bound) não dá pra abrir de fora; sem
+// prefixo = valor legado protegido direto por DPAPI.
+func newDecrypter(b Browser, _ func(string) (string, error)) (decryptFunc, error) {
+	key, err := localStateKey(b.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	return func(enc []byte, meta int) ([]byte, error) {
+		switch detectScheme(enc) {
+		case schemeV10, schemeV11:
+			return DecryptGCM(enc, key, meta)
+		case schemeV20:
+			return nil, ErrAppBound
+		case schemePlain:
+			return enc, nil
+		}
+		return dpapiDecrypt(enc)
+	}, nil
+}
+
+func localStateKey(dataDir string) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(dataDir, "Local State"))
 	if err != nil {
 		return nil, errNoKey
 	}
@@ -57,33 +77,14 @@ func browserKey(b Browser, _ func(string) (string, error)) ([]byte, error) {
 	return dpapiDecrypt(raw[5:])
 }
 
-// decryptValue no Windows: v10 = AES-256-GCM; senão DPAPI direto (legado).
-func decryptValue(enc, key []byte) ([]byte, error) {
-	if len(enc) >= 3 && (string(enc[:3]) == "v10" || string(enc[:3]) == "v11") {
-		if len(enc) < 3+12+16 {
-			return nil, errNoKey
-		}
-		nonce := enc[3:15]
-		ct := enc[15:]
-		block, err := aes.NewCipher(key)
-		if err != nil {
-			return nil, err
-		}
-		gcm, err := cipher.NewGCM(block)
-		if err != nil {
-			return nil, err
-		}
-		out, err := gcm.Open(nil, nonce, ct, nil)
-		if err != nil {
-			return nil, err
-		}
-		if len(out) > domainHashPrefix {
-			out = out[domainHashPrefix:]
-		}
-		return out, nil
+// isLockErr: o Chromium aberto segura o arquivo Cookies com compartilhamento
+// exclusivo (ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION).
+func isLockErr(err error) bool {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno == 32 || errno == 33
 	}
-	// valor legado protegido diretamente por DPAPI
-	return dpapiDecrypt(enc)
+	return false
 }
 
 var (

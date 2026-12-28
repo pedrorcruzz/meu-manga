@@ -18,6 +18,8 @@ const (
 	Host      = "sakuramangas.org"
 	baseURL   = "https://sakuramangas.org"
 	searchAPI = baseURL + "/dist/sakura/global/sidebar/sidebar.core.php?q="
+	// ProbeURL é a busca leve usada para checar se a sessão passa o Cloudflare.
+	ProbeURL  = searchAPI + "a"
 	imagePath = "/imagens/"
 )
 
@@ -58,6 +60,10 @@ func (a *Adapter) Search(ctx context.Context, query string) ([]domain.Manga, err
 	body, status, err := a.fetch.Get(ctx, searchAPI+url.QueryEscape(query))
 	if err != nil {
 		return nil, err
+	}
+	if status == 403 {
+		// o Cloudflare recusou o cookie: a UI mostra o aviso para refazer o desafio
+		return nil, fmt.Errorf("search status 403: %w", domain.ErrNoSession)
 	}
 	if status != 200 {
 		return nil, fmt.Errorf("search status %d", status)

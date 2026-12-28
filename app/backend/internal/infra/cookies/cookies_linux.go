@@ -13,31 +13,39 @@ func osBrowsers(home string) []Browser {
 	cfg := filepath.Join(home, ".config")
 	// Keychain = valor do atributo "application" no Secret Service (secret-tool).
 	return []Browser{
-		{"Google Chrome", filepath.Join(cfg, "google-chrome"), "chrome"},
-		{"Chromium", filepath.Join(cfg, "chromium"), "chromium"},
-		{"Brave", filepath.Join(cfg, "BraveSoftware", "Brave-Browser"), "brave"},
-		{"Microsoft Edge", filepath.Join(cfg, "microsoft-edge"), "chrome"},
-		{"Vivaldi", filepath.Join(cfg, "vivaldi"), "vivaldi"},
-		{"Opera", filepath.Join(cfg, "opera"), "chrome"},
+		{"Google Chrome", filepath.Join(cfg, "google-chrome"), "chrome", KindChrome},
+		{"Chromium", filepath.Join(cfg, "chromium"), "chromium", KindChrome},
+		{"Brave", filepath.Join(cfg, "BraveSoftware", "Brave-Browser"), "brave", KindChrome},
+		{"Microsoft Edge", filepath.Join(cfg, "microsoft-edge"), "chrome", KindEdge},
+		{"Vivaldi", filepath.Join(cfg, "vivaldi"), "vivaldi", KindOther},
+		{"Opera", filepath.Join(cfg, "opera"), "chrome", KindOpera},
 	}
 }
 
 var defaultPasswordFn = secretPassword
 
-// browserKey no Linux: senha do Secret Service (ou "peanuts" de fallback),
-// PBKDF2 com 1 iteração.
-func browserKey(b Browser, passwordFn func(string) (string, error)) ([]byte, error) {
-	pw := "peanuts" // padrão do Chromium quando não há keyring
+// newDecrypter no Linux: v10 usa a senha fixa "peanuts" (sem keyring) e v11 usa a
+// senha do Secret Service; os dois com PBKDF2 de 1 iteração e AES-128-CBC.
+func newDecrypter(b Browser, passwordFn func(string) (string, error)) (decryptFunc, error) {
+	v10, err := DeriveKey("peanuts", 1)
+	if err != nil {
+		return nil, err
+	}
+	v11 := v10
 	if passwordFn != nil {
-		if p, err := passwordFn(b.Keychain); err == nil && p != "" {
-			pw = p
+		if pw, err := passwordFn(b.Keychain); err == nil && pw != "" {
+			if k, err := DeriveKey(pw, 1); err == nil {
+				v11 = k
+			}
 		}
 	}
-	return DeriveKey(pw, 1)
+	return func(enc []byte, meta int) ([]byte, error) {
+		if detectScheme(enc) == schemeV11 {
+			return DecryptCBC(enc, v11, meta)
+		}
+		return DecryptCBC(enc, v10, meta)
+	}, nil
 }
-
-// decryptValue no Linux: v10/v11 = AES-128-CBC.
-func decryptValue(enc, key []byte) ([]byte, error) { return DecryptCBC(enc, key) }
 
 // secretPassword busca a senha "Safe Storage" no Secret Service via secret-tool.
 func secretPassword(app string) (string, error) {
@@ -47,3 +55,5 @@ func secretPassword(app string) (string, error) {
 	}
 	return strings.TrimRight(string(out), "\n"), nil
 }
+
+func isLockErr(error) bool { return false }

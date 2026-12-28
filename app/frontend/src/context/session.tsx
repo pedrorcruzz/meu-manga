@@ -85,9 +85,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false))
   }, [])
 
-  // Checagem inicial + polling a cada 20 s
+  // Checagem inicial + polling a cada 20 s. Antes da 1ª checagem, informa o UA
+  // deste navegador: o cf_clearance fica preso ao UA de quem resolveu o desafio,
+  // e quase sempre é este mesmo navegador.
   useEffect(() => {
-    doCheck()
+    const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent
+    api
+      .reportUserAgent(ua)
+      .catch(() => {})
+      .finally(doCheck)
     const id = setInterval(doCheck, 20_000)
     return () => clearInterval(id)
   }, [doCheck])
