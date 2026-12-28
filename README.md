@@ -43,6 +43,11 @@ e fica no ícone da bandeja até você sair.
 
 - **Buscar e baixar** por conectores (um site = um conector), em JPGs numerados
   prontos pro leitor.
+- **Download sem bloqueio**: baixa 1 capítulo por vez, com intervalo e uma pausa
+  a cada lote, para o site não detectar "atividade incomum". Pode mandar baixar
+  tudo e deixar rodando.
+- **Configurações**: ajuste o ritmo dos downloads e ligue/desligue conectores.
+  Tudo fica salvo, mesmo fechando o app.
 - **Montar volumes** do jeito que quiser: agrupar capítulos, definir capa e o formato
   do nome dos volumes.
 - **Ver & Editar volumes** direto na pasta em disco, sem re-baixar: mover capítulos
@@ -75,9 +80,16 @@ Não precisa instalar Go, Node nem nada: é um programa só.
 | **Linux** | `MeuManga-…-linux-x86_64.AppImage` | Dê permissão de execução e dois cliques (ou use o `.tar.gz`) |
 
 O app abre sozinho no navegador (`http://localhost:8080`) e fica com o ícone na
-**bandeja do sistema** (na barra de menu, no Mac). Clicando no ícone você reabre o
-app ou **Sai**. Se abrir o programa de novo com ele já rodando, ele só abre o
-navegador.
+**bandeja do sistema** (na barra de menu, no Mac). O clique segue o padrão de cada
+sistema:
+
+| Sistema | Clique esquerdo | Clique direito |
+|---|---|---|
+| **macOS** | menu (**Abrir Meu Mangá** / **Sair**) | menu |
+| **Windows** | abre o app | menu |
+| **Linux** | depende do ambiente (no GNOME, o menu) | menu |
+
+Se abrir o programa de novo com ele já rodando, ele só abre o navegador.
 
 <details>
 <summary><strong>Primeira vez no macOS</strong> ("não pode ser aberto porque o desenvolvedor não pode ser verificado")</summary>
@@ -136,9 +148,45 @@ Downloads/
 **Encerrar** no canto superior direito do app. Os dois desligam tudo e liberam a
 porta.
 
-### 2. Conectores
+### 2. Configurações
 
-O Meu Mangá busca os mangás através de conectores. Cada site é um conector.
+Clique na **engrenagem** no topo do app. Tudo o que você muda ali fica salvo e
+continua valendo depois de fechar e abrir o app.
+
+#### Ritmo dos downloads
+
+Sites como o Sakura Mangás bloqueiam o acesso por um tempo quando recebem muitos
+capítulos seguidos ("atividade incomum"). Para evitar isso, o app baixa **1
+capítulo por vez**, em **todo o app** (mesmo que você clique em vários volumes ou
+use "Refazer"), seguindo este ritmo:
+
+| Ajuste | Padrão recomendado | O que faz |
+|---|---|---|
+| **Intervalo entre capítulos** | 8 s | Espera depois de cada capítulo |
+| **Capítulos por lote** | 5 | Quantos seguidos antes da pausa longa (`0` = sem lotes) |
+| **Pausa entre lotes** | 90 s | Descanso longo depois de cada lote |
+
+- Os tempos ganham até 50% a mais, sorteados, para o acesso não parecer de robô.
+- **Baixar todos demora, de propósito.** O app mostra uma estimativa antes de
+  começar (ex.: 50 capítulos ≈ 50 min) e, durante o download, a contagem até o
+  próximo capítulo ("intervalo" ou "pausa entre lotes").
+- Se o site bloquear mesmo assim, o download **não para**: espera a liberação,
+  continua sozinho e passa a ir mais devagar.
+- A tela avisa quando você deixa o ritmo mais rápido que o recomendado, e
+  **Restaurar padrão** volta para os valores da tabela.
+- A mudança vale a partir do próximo capítulo, sem reiniciar.
+
+#### Conectores
+
+Lista os sites de onde o app busca e baixa, com um botão para ligar ou desligar
+cada um, **Ativar todos / Desativar todos** e uma busca. Conector desativado some
+da busca e não aceita downloads novos. Conectores novos, de versões futuras, já
+chegam ligados.
+
+### 3. Conectores
+
+O Meu Mangá busca os mangás através de conectores. Cada site é um conector (dá
+para desligar qualquer um em **Configurações**).
 
 <details open>
 <summary>🌸 <strong>Sakura Mangás</strong></summary>
@@ -160,12 +208,14 @@ refazer isso. Ele explica o que faltou.
   travando o arquivo, feche ele por completo (inclusive da bandeja) e espere
   alguns segundos.
 
-Ao baixar muitos capítulos, o site pode pedir um captcha do leitor. O app avisa qual
-capítulo precisa; é só abrir ele no navegador e resolver.
+Ao baixar muitos capítulos seguidos, o site bloqueia o acesso por um tempo. O app
+já segue um ritmo para evitar isso (veja [Ritmo dos downloads](#ritmo-dos-downloads)).
+Ele também pode pedir um captcha do leitor: o app avisa qual capítulo precisa, é só
+abrir ele no navegador e resolver.
 
 </details>
 
-### 3. Para desenvolvedores
+### 4. Para desenvolvedores
 
 Requisitos: <a href="https://go.dev/dl/" target="_blank" rel="noreferrer">Go</a> 1.27.5+,
 <a href="https://bun.sh/" target="_blank" rel="noreferrer">Bun</a> e
@@ -189,6 +239,10 @@ binário Go e sobe tudo em `http://localhost:8080`.
 | `make stop`      | Encerra tudo e libera as portas                                    |
 | `make test`      | Roda os testes do backend                                          |
 | `make package`   | Gera o pacote da release do seu sistema em `dist/`                 |
+
+O ritmo também pode ser definido por variável de ambiente ao abrir o programa
+(`MM_CHAPTER_DELAY_MS`, `MM_BATCH_SIZE`, `MM_BATCH_PAUSE_MS`), mas o que for salvo
+em **Configurações** tem prioridade.
 
 Cada push na `main` gera uma release automática pelo GitHub Actions (Windows,
 macOS e Linux), com a versão do arquivo `VERSION`. A arquitetura está em
