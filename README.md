@@ -208,16 +208,15 @@ para desligar qualquer um em **Configurações**).
 Mangás em PT-BR. O site é protegido por Cloudflare, então de vez em quando é
 preciso passar o desafio "Um momento…". Quando o aviso aparecer no topo do app:
 
-- **Resolver numa janela do app** (recomendado): abre uma janela do navegador só
-  para o desafio. Passe o desafio, espere o site abrir e clique em **Pronto, já
+- **Passar a verificação** (recomendado): abre uma janela do navegador só para o
+  desafio. Passe o desafio, espere o Sakura Mangás abrir e clique em **Pronto, já
   passei** (ou feche a janela). Funciona com **qualquer navegador e sistema**,
   inclusive **Edge e Chrome no Windows**.
-- **Usar meu navegador**: abra
+- **Abrir no meu navegador**: passe o desafio em
   <a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
-  no seu navegador e passe o desafio. O app acha esse cookie sozinho (Brave,
-  Opera, Opera GX, Vivaldi, Arc, Dia, Chrome e Edge fora do Windows…). No
-  Windows, o Chrome e o Edge protegem os cookies e o app não consegue ler: use a
-  janela do app.
+  no seu navegador e o app acha a verificação sozinho (Brave, Opera, Opera GX,
+  Vivaldi, Arc, Dia, e Chrome/Edge fora do Windows). No Windows, o Chrome e o Edge
+  não deixam o app ler: use **Passar a verificação**.
 - **Colar cookie**: último recurso, com o passo a passo no próprio aviso (`F12` →
   Application → Cookies → `cf_clearance`).
 
