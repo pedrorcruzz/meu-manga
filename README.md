@@ -89,6 +89,18 @@ sistema:
 | **Windows** | abre o app | menu |
 | **Linux** | depende do ambiente (no GNOME, o menu) | menu |
 
+O ícone tem uma **bolinha de status**, e o menu mostra o mesmo estado em texto:
+
+| Bolinha | Significa |
+|---|---|
+| 🟢 verde | rodando, Cloudflare ok, pode baixar |
+| 🟡 amarela | verificação do Cloudflare pendente: abra o app e resolva |
+| 🔴 vermelha | o site bloqueou o acesso por um tempo (o download espera e continua sozinho) |
+
+No **Windows**, na primeira vez que abre, o app cria o atalho **Meu Mangá** na Área
+de Trabalho. Se você apagar, ele não volta; se baixar uma versão nova, o atalho
+passa a abrir ela.
+
 Se abrir o programa de novo com ele já rodando, ele só abre o navegador.
 
 <details>
@@ -193,20 +205,21 @@ para desligar qualquer um em **Configurações**).
 
 <br>
 
-Mangás em PT-BR. O site é protegido por Cloudflare, então, uma vez, abra
-<a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
-no seu navegador e passe o desafio "Um momento…". O app acha esse cookie
-sozinho (Chrome, Edge, Brave, Opera, Opera GX, Vivaldi, Arc, Dia…) e usa o mesmo
-"jeito" do seu navegador para acessar o site. Se o aviso de sessão aparecer, é só
-refazer isso. Ele explica o que faltou.
+Mangás em PT-BR. O site é protegido por Cloudflare, então de vez em quando é
+preciso passar o desafio "Um momento…". Quando o aviso aparecer no topo do app:
 
-- **Windows + Chrome/Edge:** esses dois protegem os cookies de um jeito que
-  outros programas não conseguem ler. Use **Brave**, **Opera/Opera GX** ou
-  **Vivaldi** para passar o desafio, ou use **Colar cookie** no aviso (o
-  passo a passo aparece lá: `F12` → Application → Cookies → `cf_clearance`).
-- **Windows, outros navegadores:** se o aviso disser que o navegador está
-  travando o arquivo, feche ele por completo (inclusive da bandeja) e espere
-  alguns segundos.
+- **Resolver numa janela do app** (recomendado): abre uma janela do navegador só
+  para o desafio. Passe o desafio, espere o site abrir e clique em **Pronto, já
+  passei** (ou feche a janela). Funciona com **qualquer navegador e sistema**,
+  inclusive **Edge e Chrome no Windows**.
+- **Usar meu navegador**: abra
+  <a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
+  no seu navegador e passe o desafio. O app acha esse cookie sozinho (Brave,
+  Opera, Opera GX, Vivaldi, Arc, Dia, Chrome e Edge fora do Windows…). No
+  Windows, o Chrome e o Edge protegem os cookies e o app não consegue ler: use a
+  janela do app.
+- **Colar cookie**: último recurso, com o passo a passo no próprio aviso (`F12` →
+  Application → Cookies → `cf_clearance`).
 
 Ao baixar muitos capítulos seguidos, o site bloqueia o acesso por um tempo. O app
 já segue um ritmo para evitar isso (veja [Ritmo dos downloads](#ritmo-dos-downloads)).
