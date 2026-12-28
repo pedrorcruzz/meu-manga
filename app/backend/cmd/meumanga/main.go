@@ -80,6 +80,10 @@ func main() {
 		shutdown()
 		return
 	}
+	// app de verdade (não o build de dev): atalho na Área de Trabalho (Windows)
+	if version != "dev" {
+		go ensureDesktopShortcut(cfg.DataDir)
+	}
 	// a bandeja precisa da thread principal (macOS); volta quando o usuário sai
 	runTray(a, shutdown)
 }

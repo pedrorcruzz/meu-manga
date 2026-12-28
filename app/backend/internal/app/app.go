@@ -30,6 +30,7 @@ import (
 	"meumanga/internal/infra/jobstore"
 	"meumanga/internal/infra/session"
 	"meumanga/internal/infra/storage"
+	"meumanga/internal/infra/trayicon"
 	"meumanga/internal/infra/webui"
 	"meumanga/internal/usecase"
 )
@@ -42,6 +43,8 @@ type App struct {
 	engine   *browser.Engine
 	history  *jobstore.Store
 	quit     chan struct{}
+	sess     *session.Manager
+	gate     *domain.RateGate
 	quitOnce sync.Once
 	stopOnce sync.Once
 	URL      string
@@ -144,9 +147,51 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		ui = webui.FS()
 	}
 
-	a := &App{cfg: cfg, engine: engine, history: history, quit: make(chan struct{})}
+	a := &App{cfg: cfg, engine: engine, history: history, sess: sess, gate: gate, quit: make(chan struct{})}
+
+	// "Resolver numa janela do app": abre o navegador instalado numa janela
+	// normal, o usuário passa o desafio e o cookie é lido do próprio navegador
+	// (não depende do arquivo de cookies, que o Chrome/Edge no Windows não
+	// deixam ler). solveDone é o botão "Pronto" da UI.
+	var (
+		solving   sync.Mutex
+		solveMu   sync.Mutex
+		solveDone chan struct{}
+	)
+	solve := func(ctx context.Context) error {
+		if !solving.TryLock() {
+			return errors.New("a janela de verificação já está aberta")
+		}
+		defer solving.Unlock()
+		done := make(chan struct{})
+		solveMu.Lock()
+		solveDone = done
+		solveMu.Unlock()
+		defer func() {
+			solveMu.Lock()
+			solveDone = nil
+			solveMu.Unlock()
+		}()
+		got, err := browser.SolveChallenge(ctx, cfg.BrowserBin,
+			filepath.Join(cfg.DataDir, "verificacao"),
+			"https://"+sakura.Host+"/", sakura.Host, done, 10*time.Minute)
+		if err != nil {
+			return err
+		}
+		return sess.SetManual(ctx, got.Clearance, got.UserAgent)
+	}
+	solveFinish := func() {
+		solveMu.Lock()
+		defer solveMu.Unlock()
+		if solveDone != nil {
+			close(solveDone)
+			solveDone = nil
+		}
+	}
 
 	server := httpapi.New(httpapi.Deps{
+		Solve:        solve,
+		SolveFinish:  solveFinish,
 		Connectors:   connectors,
 		Library:      library,
 		Downloads:    downloader,
@@ -184,6 +229,19 @@ func (a *App) Serve() error {
 		return err
 	}
 	return nil
+}
+
+// Health resume o estado do app para a bolinha da bandeja: OK (Cloudflare
+// ok), Pending (verificação do Cloudflare pendente) ou Error (o site bloqueou
+// o acesso). text é a frase mostrada no menu e na dica do ícone.
+func (a *App) Health(ctx context.Context) (state trayicon.State, text string) {
+	if be := a.gate.Blocked(time.Now()); be != nil {
+		return trayicon.Error, "Site bloqueou o acesso — aguardando até " + be.RawTime
+	}
+	if !a.sess.Status(ctx).Valid {
+		return trayicon.Pending, "Cloudflare pendente — abra o app para resolver"
+	}
+	return trayicon.OK, "Rodando — Cloudflare ok"
 }
 
 // RequestQuit pede o encerramento (botão Encerrar da UI ou Sair da bandeja).

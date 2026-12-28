@@ -458,6 +458,14 @@ export const api = {
     }),
   clearManualSession: () =>
     req<void>('/session/manual', { method: 'DELETE' }),
+  /**
+   * Abre uma janela do navegador para passar o desafio do Cloudflare e só
+   * responde quando terminar (janela fechada ou `solveSessionDone`).
+   */
+  solveSession: () => req<Health>('/session/solve', { method: 'POST' }),
+  /** "Pronto, já passei": fecha a janela de verificação e lê o cookie. */
+  solveSessionDone: () =>
+    req<void>('/session/solve/done', { method: 'POST' }),
   sources: () => req<Source[]>('/sources'),
   search: (source: string, q: string) =>
     req<SearchResult[]>(

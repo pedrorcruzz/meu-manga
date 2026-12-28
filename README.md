@@ -43,6 +43,11 @@ e fica no ícone da bandeja até você sair.
 
 - **Buscar e baixar** por conectores (um site = um conector), em JPGs numerados
   prontos pro leitor.
+- **Download sem bloqueio**: baixa 1 capítulo por vez, com intervalo e uma pausa
+  a cada lote, para o site não detectar "atividade incomum". Pode mandar baixar
+  tudo e deixar rodando.
+- **Configurações**: ajuste o ritmo dos downloads e ligue/desligue conectores.
+  Tudo fica salvo, mesmo fechando o app.
 - **Montar volumes** do jeito que quiser: agrupar capítulos, definir capa e o formato
   do nome dos volumes.
 - **Ver & Editar volumes** direto na pasta em disco, sem re-baixar: mover capítulos
@@ -75,9 +80,28 @@ Não precisa instalar Go, Node nem nada: é um programa só.
 | **Linux** | `MeuManga-…-linux-x86_64.AppImage` | Dê permissão de execução e dois cliques (ou use o `.tar.gz`) |
 
 O app abre sozinho no navegador (`http://localhost:8080`) e fica com o ícone na
-**bandeja do sistema** (na barra de menu, no Mac). Clicando no ícone você reabre o
-app ou **Sai**. Se abrir o programa de novo com ele já rodando, ele só abre o
-navegador.
+**bandeja do sistema** (na barra de menu, no Mac). O clique segue o padrão de cada
+sistema:
+
+| Sistema | Clique esquerdo | Clique direito |
+|---|---|---|
+| **macOS** | menu (**Abrir Meu Mangá** / **Sair**) | menu |
+| **Windows** | abre o app | menu |
+| **Linux** | depende do ambiente (no GNOME, o menu) | menu |
+
+O ícone tem uma **bolinha de status**, e o menu mostra o mesmo estado em texto:
+
+| Bolinha | Significa |
+|---|---|
+| 🟢 verde | rodando, Cloudflare ok, pode baixar |
+| 🟡 amarela | verificação do Cloudflare pendente: abra o app e resolva |
+| 🔴 vermelha | o site bloqueou o acesso por um tempo (o download espera e continua sozinho) |
+
+No **Windows**, na primeira vez que abre, o app cria o atalho **Meu Mangá** na Área
+de Trabalho. Se você apagar, ele não volta; se baixar uma versão nova, o atalho
+passa a abrir ela.
+
+Se abrir o programa de novo com ele já rodando, ele só abre o navegador.
 
 <details>
 <summary><strong>Primeira vez no macOS</strong> ("não pode ser aberto porque o desenvolvedor não pode ser verificado")</summary>
@@ -136,36 +160,75 @@ Downloads/
 **Encerrar** no canto superior direito do app. Os dois desligam tudo e liberam a
 porta.
 
-### 2. Conectores
+### 2. Configurações
 
-O Meu Mangá busca os mangás através de conectores. Cada site é um conector.
+Clique na **engrenagem** no topo do app. Tudo o que você muda ali fica salvo e
+continua valendo depois de fechar e abrir o app.
+
+#### Ritmo dos downloads
+
+Sites como o Sakura Mangás bloqueiam o acesso por um tempo quando recebem muitos
+capítulos seguidos ("atividade incomum"). Para evitar isso, o app baixa **1
+capítulo por vez**, em **todo o app** (mesmo que você clique em vários volumes ou
+use "Refazer"), seguindo este ritmo:
+
+| Ajuste | Padrão recomendado | O que faz |
+|---|---|---|
+| **Intervalo entre capítulos** | 8 s | Espera depois de cada capítulo |
+| **Capítulos por lote** | 5 | Quantos seguidos antes da pausa longa (`0` = sem lotes) |
+| **Pausa entre lotes** | 90 s | Descanso longo depois de cada lote |
+
+- Os tempos ganham até 50% a mais, sorteados, para o acesso não parecer de robô.
+- **Baixar todos demora, de propósito.** O app mostra uma estimativa antes de
+  começar (ex.: 50 capítulos ≈ 50 min) e, durante o download, a contagem até o
+  próximo capítulo ("intervalo" ou "pausa entre lotes").
+- Se o site bloquear mesmo assim, o download **não para**: espera a liberação,
+  continua sozinho e passa a ir mais devagar.
+- A tela avisa quando você deixa o ritmo mais rápido que o recomendado, e
+  **Restaurar padrão** volta para os valores da tabela.
+- A mudança vale a partir do próximo capítulo, sem reiniciar.
+
+#### Conectores
+
+Lista os sites de onde o app busca e baixa, com um botão para ligar ou desligar
+cada um, **Ativar todos / Desativar todos** e uma busca. Conector desativado some
+da busca e não aceita downloads novos. Conectores novos, de versões futuras, já
+chegam ligados.
+
+### 3. Conectores
+
+O Meu Mangá busca os mangás através de conectores. Cada site é um conector (dá
+para desligar qualquer um em **Configurações**).
 
 <details open>
 <summary>🌸 <strong>Sakura Mangás</strong></summary>
 
 <br>
 
-Mangás em PT-BR. O site é protegido por Cloudflare, então, uma vez, abra
-<a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
-no seu navegador e passe o desafio "Um momento…". O app acha esse cookie
-sozinho (Chrome, Edge, Brave, Opera, Opera GX, Vivaldi, Arc, Dia…) e usa o mesmo
-"jeito" do seu navegador para acessar o site. Se o aviso de sessão aparecer, é só
-refazer isso. Ele explica o que faltou.
+Mangás em PT-BR. O site é protegido por Cloudflare, então de vez em quando é
+preciso passar o desafio "Um momento…". Quando o aviso aparecer no topo do app:
 
-- **Windows + Chrome/Edge:** esses dois protegem os cookies de um jeito que
-  outros programas não conseguem ler. Use **Brave**, **Opera/Opera GX** ou
-  **Vivaldi** para passar o desafio, ou use **Colar cookie** no aviso (o
-  passo a passo aparece lá: `F12` → Application → Cookies → `cf_clearance`).
-- **Windows, outros navegadores:** se o aviso disser que o navegador está
-  travando o arquivo, feche ele por completo (inclusive da bandeja) e espere
-  alguns segundos.
+- **Resolver numa janela do app** (recomendado): abre uma janela do navegador só
+  para o desafio. Passe o desafio, espere o site abrir e clique em **Pronto, já
+  passei** (ou feche a janela). Funciona com **qualquer navegador e sistema**,
+  inclusive **Edge e Chrome no Windows**.
+- **Usar meu navegador**: abra
+  <a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
+  no seu navegador e passe o desafio. O app acha esse cookie sozinho (Brave,
+  Opera, Opera GX, Vivaldi, Arc, Dia, Chrome e Edge fora do Windows…). No
+  Windows, o Chrome e o Edge protegem os cookies e o app não consegue ler: use a
+  janela do app.
+- **Colar cookie**: último recurso, com o passo a passo no próprio aviso (`F12` →
+  Application → Cookies → `cf_clearance`).
 
-Ao baixar muitos capítulos, o site pode pedir um captcha do leitor. O app avisa qual
-capítulo precisa; é só abrir ele no navegador e resolver.
+Ao baixar muitos capítulos seguidos, o site bloqueia o acesso por um tempo. O app
+já segue um ritmo para evitar isso (veja [Ritmo dos downloads](#ritmo-dos-downloads)).
+Ele também pode pedir um captcha do leitor: o app avisa qual capítulo precisa, é só
+abrir ele no navegador e resolver.
 
 </details>
 
-### 3. Para desenvolvedores
+### 4. Para desenvolvedores
 
 Requisitos: <a href="https://go.dev/dl/" target="_blank" rel="noreferrer">Go</a> 1.27.5+,
 <a href="https://bun.sh/" target="_blank" rel="noreferrer">Bun</a> e
@@ -189,6 +252,10 @@ binário Go e sobe tudo em `http://localhost:8080`.
 | `make stop`      | Encerra tudo e libera as portas                                    |
 | `make test`      | Roda os testes do backend                                          |
 | `make package`   | Gera o pacote da release do seu sistema em `dist/`                 |
+
+O ritmo também pode ser definido por variável de ambiente ao abrir o programa
+(`MM_CHAPTER_DELAY_MS`, `MM_BATCH_SIZE`, `MM_BATCH_PAUSE_MS`), mas o que for salvo
+em **Configurações** tem prioridade.
 
 Cada push na `main` gera uma release automática pelo GitHub Actions (Windows,
 macOS e Linux), com a versão do arquivo `VERSION`. A arquitetura está em
