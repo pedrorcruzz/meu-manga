@@ -1,0 +1,164 @@
+# Release — gera os executáveis e publica o GitHub Release
+#
+# Dispara em push na `main` (merge do PR develop → main). Roda o mesmo gate do ci.yml,
+# resolve a tag vX.Y.Z a partir do arquivo VERSION (com AUTO-BUMP de patch se a tag já existir,
+# commitando de volta na main com [skip ci]) e builda um pacote por sistema:
+#   - Windows: MeuManga.exe (com ícone, sem console) dentro de um .zip
+#   - macOS:   Meu Mangá.app universal (Apple Silicon + Intel) dentro de um .dmg
+#   - Linux:   .AppImage (clique duplo) + .tar.gz com o binário puro
+# Cada pacote é um binário só: o backend Go serve a API e a UI (SPA embutida) e fica na
+# bandeja do sistema com "Abrir" e "Sair". Só depois dos três builds darem certo é que o
+# GitHub Release estável é publicado, com os pacotes anexados.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: app/backend/go.mod
+          cache-dependency-path: app/backend/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+
+  # Build da SPA uma vez só; os três builds nativos baixam o mesmo artefato e embutem.
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Build do frontend (SPA)
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bun run build
+          # o modo SPA gera _shell.html; o backend serve index.html como fallback
+          mv dist/client/_shell.html dist/client/index.html
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webui
+          path: app/frontend/dist/client
+          if-no-files-found: error
+
+  # Resolve a tag vX.Y.Z a partir de VERSION. Se a tag já existe, AUTO-BUMPA o patch até achar
+  # uma livre, grava em VERSION e commita de volta na main com [skip ci] (push via GITHUB_TOKEN
+  # não re-dispara workflow; o [skip ci] é cinto e suspensório). Ninguém precisa bumpar a mão.
+  version:
+    needs: [backend-test, frontend]
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.v.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: v
+        name: Resolve versão (auto-bump de patch se a tag já existir)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BASE=$(tr -d '[:space:]' < VERSION)
+          MAJOR=$(echo "$BASE" | cut -d. -f1)
+          MINOR=$(echo "$BASE" | cut -d. -f2)
+          PATCH=$(echo "$BASE" | cut -d. -f3)
+          while gh release view "v${MAJOR}.${MINOR}.${PATCH}" --json tagName >/dev/null 2>&1; do
+            PATCH=$((PATCH + 1))
+          done
+          NEWVER="${MAJOR}.${MINOR}.${PATCH}"
+          if [ "$NEWVER" != "$BASE" ]; then
+            echo "v${BASE} já existe como release — auto-bump para v${NEWVER} e commit de volta na main."
+            echo -n "$NEWVER" > VERSION
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add VERSION
+            git commit -m "chore: bump de versão para ${NEWVER} [skip ci]"
+            git push origin HEAD:main
+          fi
+          echo "version=v${NEWVER}" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: pacote (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: app/backend/go.mod
+          cache-dependency-path: app/backend/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: webui
+          path: app/backend/internal/infra/webui/dist
+      - name: Empacotar
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pacote-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pacote-*
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.version.outputs.version }}
+          name: Meu Mangá ${{ needs.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          generate_release_notes: true
+          files: dist/*
+          body: |
+            ## Download
+
+            | Sistema | Arquivo | Como abrir |
+            |---|---|---|
+            | **Windows** | `MeuManga-*-windows-x64.zip` | Extraia e dê dois cliques no `MeuManga.exe` |
+            | **macOS** (Apple Silicon e Intel) | `MeuManga-*-macos.dmg` | Abra o `.dmg`, arraste o **Meu Mangá** para Aplicativos. Na 1ª vez: botão direito → **Abrir** |
+            | **Linux** | `MeuManga-*-linux-x86_64.AppImage` | `chmod +x` no arquivo e dê dois cliques (ou use o `.tar.gz`) |
+
+            O app abre no navegador e fica com o ícone na bandeja do sistema (barra de menu no Mac). Para encerrar, use **Sair** no ícone ou o botão **Encerrar** dentro do app.
+
+            **SHA:** `${{ needs.version.outputs.sha }}`
