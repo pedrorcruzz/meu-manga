@@ -26,8 +26,13 @@ func runTray(a *app.App, shutdown func()) {
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("Sair", "Encerra o Meu Mangá")
 
-		// clique no ícone (Windows/Linux) abre o app
-		systray.SetOnTapped(func() { _ = opener.Open(a.URL) })
+		// Clique esquerdo segue o padrão de cada sistema:
+		//   - Windows/Linux: abre o app direto (o menu fica no botão direito);
+		//   - macOS: abre o menu, como todo ícone da barra de menu (HIG da
+		//     Apple). Registrar o tapped no Mac jogaria o menu para o direito.
+		if runtime.GOOS != "darwin" {
+			systray.SetOnTapped(func() { _ = opener.Open(a.URL) })
+		}
 
 		go func() {
 			for {
