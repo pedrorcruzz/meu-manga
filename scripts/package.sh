@@ -63,7 +63,8 @@ package_windows() {
 		choco install innosetup -y --no-progress >/dev/null
 		iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
 	fi
-	"$iscc" /Q "/DAppVersion=$VERSION" "/DAppNumVersion=${VERSION%%-*}" "/DRootDir=$(cygpath -w "$ROOT")" \
+	# MSYS2_ARG_CONV_EXCL: o Git Bash não pode transformar /D… e /O… em caminhos
+	MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q "/DAppVersion=$VERSION" "/DAppNumVersion=${VERSION%%-*}" "/DRootDir=$(cygpath -w "$ROOT")" \
 		"/DBinaryPath=$(cygpath -w "$WORK/MeuManga.exe")" "/DArtDir=$(cygpath -w "$WORK/wizard")" \
 		"/O$(cygpath -w "$OUT")" "$(cygpath -w "$ROOT/installer/windows/setup.iss")"
 	local setup="$OUT/MeuManga-$VERSION-windows-x64-setup.exe"
