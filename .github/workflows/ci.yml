@@ -54,6 +54,13 @@ jobs:
       - name: Testes
         run: go test ./...
 
+      # Janela de verificação do Cloudflare no Edge e no Chrome de verdade do
+      # runner (o bug era no Edge do Windows). Verboso para o log mostrar qual
+      # navegador rodou e o User-Agent lido.
+      - name: Verificação do Cloudflare no Edge/Chrome reais
+        if: matrix.os == 'windows-latest'
+        run: go test -v -count=1 -run 'RealBrowser' ./internal/infra/browser/
+
   frontend-test:
     name: frontend (React/Bun)
     runs-on: ubuntu-latest

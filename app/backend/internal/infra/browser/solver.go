@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -93,7 +94,7 @@ func SolveChallenge(ctx context.Context, bin, profileDir, url, host string, done
 
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
@@ -116,6 +117,10 @@ func SolveChallenge(ctx context.Context, bin, profileDir, url, host string, done
 	}
 }
 
+// forcedCloses conta quantas vezes foi preciso matar o navegador (testes: o
+// fechamento normal tem que bastar, senão o cookie pode não ir para o disco).
+var forcedCloses atomic.Int32
+
 // closeProfile pede para fechar, como o usuário fecharia (o navegador grava os
 // cookies no disco ao sair), todo processo que usa o perfil; se não sair, mata.
 func closeProfile(profileDir string) {
@@ -127,13 +132,33 @@ func closeProfile(profileDir string) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	log.Printf("verificação: o navegador não fechou, forçando")
+	forcedCloses.Add(1)
 	closeProcesses(profileDir, true)
 	time.Sleep(2 * time.Second)
 }
 
-// readClearance reabre o perfil escondido e lê o cf_clearance pelo próprio
-// navegador, junto com o User-Agent dele (sem o "Headless").
+// readClearance lê o cookie; se o navegador escondido não subir (ex.: o
+// perfil ainda estava preso a uma janela), fecha à força o que sobrou e
+// tenta de novo uma vez.
 func readClearance(ctx context.Context, bin, profileDir, host string) (Solved, error) {
+	got, err := readClearanceOnce(ctx, bin, profileDir, host)
+	if err == nil || errors.Is(err, ErrNoClearance) || ctx.Err() != nil {
+		return got, err
+	}
+	log.Printf("verificação: leitura falhou (%v), tentando de novo", err)
+	closeProcesses(profileDir, true)
+	time.Sleep(3 * time.Second)
+	got, err = readClearanceOnce(ctx, bin, profileDir, host)
+	if err != nil && !errors.Is(err, ErrNoClearance) {
+		log.Printf("verificação: leitura falhou de novo: %v", err)
+		return Solved{}, errors.New("não consegui ler a verificação do navegador: feche todas as janelas dele e tente de novo")
+	}
+	return got, err
+}
+
+// readClearanceOnce reabre o perfil escondido e lê o cf_clearance pelo próprio
+// navegador, junto com o User-Agent dele (sem o "Headless").
+func readClearanceOnce(ctx context.Context, bin, profileDir, host string) (Solved, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	l := launcher.New().Context(ctx).Bin(bin).Headless(true).Leakless(false).UserDataDir(profileDir)

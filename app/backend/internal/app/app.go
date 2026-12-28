@@ -250,6 +250,9 @@ func (a *App) Health(ctx context.Context) (state trayicon.State, text string) {
 	return trayicon.OK, "Rodando — Cloudflare ok"
 }
 
+// DataDir é a pasta de dados do app (banco, log, marcador do atalho).
+func (a *App) DataDir() string { return a.cfg.DataDir }
+
 // RequestQuit pede o encerramento (botão Encerrar da UI ou Sair da bandeja).
 func (a *App) RequestQuit() { a.quitOnce.Do(func() { close(a.quit) }) }
 

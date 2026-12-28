@@ -24,12 +24,9 @@ const shortcutMarker = "atalho-area-de-trabalho.txt"
 //   - se o .exe mudou de lugar ou de nome (versão nova baixada), atualizamos
 //     o atalho existente para apontar para o .exe atual.
 func ensureDesktopShortcut(dataDir string) {
-	exe, err := os.Executable()
+	exe, err := appExe()
 	if err != nil {
 		return
-	}
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = r
 	}
 	marker := filepath.Join(dataDir, shortcutMarker)
 	prev, err := os.ReadFile(marker)
@@ -44,9 +41,50 @@ func ensureDesktopShortcut(dataDir string) {
 	_ = os.WriteFile(marker, []byte(exe), 0o644)
 }
 
+// hasShortcutMenu: no Windows a bandeja oferece "Criar atalho na Área de Trabalho".
+const hasShortcutMenu = true
+
+// createDesktopShortcut é o item da bandeja: cria (ou sobrescreve, nunca
+// duplica) o atalho na Área de Trabalho apontando para o .exe atual.
+func createDesktopShortcut(dataDir string) error {
+	exe, err := appExe()
+	if err != nil {
+		return err
+	}
+	if err := writeShortcut(exe, false); err != nil {
+		return err
+	}
+	_ = os.WriteFile(filepath.Join(dataDir, shortcutMarker), []byte(exe), 0o644)
+	return nil
+}
+
+func appExe() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	return exe, nil
+}
+
+// revealApp abre o Explorer na pasta do app, com o .exe selecionado.
+func revealApp() error {
+	exe, err := appExe()
+	if err != nil {
+		return err
+	}
+	// linha de comando crua: o Explorer exige /select,"caminho" grudado
+	cmd := exec.Command("explorer")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer /select,"` + exe + `"`}
+	return cmd.Start()
+}
+
 // writeShortcut grava "Meu Mangá.lnk" na Área de Trabalho do usuário (pasta
-// real, inclusive quando redirecionada pelo OneDrive) via WScript.Shell. Com
-// onlyIfExists, só atualiza um atalho que ainda exista.
+// real, inclusive quando redirecionada pelo OneDrive) via WScript.Shell. Se já
+// existir, sobrescreve (nunca cria um segundo). Com onlyIfExists, só atualiza
+// um atalho que ainda exista.
 func writeShortcut(exe string, onlyIfExists bool) error {
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	only := "$false"
