@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -116,6 +117,10 @@ func SolveChallenge(ctx context.Context, bin, profileDir, url, host string, done
 	}
 }
 
+// forcedCloses conta quantas vezes foi preciso matar o navegador (testes: o
+// fechamento normal tem que bastar, senão o cookie pode não ir para o disco).
+var forcedCloses atomic.Int32
+
 // closeProfile pede para fechar, como o usuário fecharia (o navegador grava os
 // cookies no disco ao sair), todo processo que usa o perfil; se não sair, mata.
 func closeProfile(profileDir string) {
@@ -127,6 +132,7 @@ func closeProfile(profileDir string) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	log.Printf("verificação: o navegador não fechou, forçando")
+	forcedCloses.Add(1)
 	closeProcesses(profileDir, true)
 	time.Sleep(2 * time.Second)
 }
