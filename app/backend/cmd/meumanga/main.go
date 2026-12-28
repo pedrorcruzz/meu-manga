@@ -4,6 +4,7 @@
 //	meumanga               app normal (bandeja + abre o navegador)
 //	meumanga --no-tray     sem bandeja (terminal/servidor; Ctrl+C encerra)
 //	meumanga --no-browser  não abre o navegador ao iniciar
+//	meumanga --quit        encerra o Meu Mangá aberto (o instalador usa)
 package main
 
 import (
@@ -30,6 +31,7 @@ func main() {
 	noTray := flag.Bool("no-tray", os.Getenv("MM_NO_TRAY") == "1", "não mostra o ícone na bandeja")
 	noBrowser := flag.Bool("no-browser", os.Getenv("MM_NO_BROWSER") == "1", "não abre o navegador ao iniciar")
 	showVersion := flag.Bool("version", false, "mostra a versão e sai")
+	quit := flag.Bool("quit", false, "encerra o Meu Mangá aberto e sai")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("meu-manga", version)
@@ -37,8 +39,36 @@ func main() {
 	}
 
 	cfg := config.Load()
+	home, _ := os.UserHomeDir()
+	legacy := cfg
+	legacy.DataDir = config.LegacyDataDir(home)
+	if *quit {
+		for _, c := range []config.Config{cfg, legacy} {
+			if app.StopRunning(c, 10*time.Second) {
+				fmt.Println("Meu Mangá encerrado")
+			}
+		}
+		return
+	}
+	// pasta do app no lugar padrão do sistema; traz os dados da antiga
+	// (~/.meumanga) uma vez. Se uma versão antiga ainda está aberta usando a
+	// pasta antiga, não mexe: só abre o navegador nela.
+	migrated := false
+	var migrateErr error
+	if os.Getenv("MM_DATA_DIR") == "" {
+		if url := app.Running(legacy); url != "" {
+			_ = opener.Open(url)
+			return
+		}
+		migrated, migrateErr = config.MigrateDataDir(legacy.DataDir, cfg.DataDir)
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err == nil {
 		setupLog(cfg.DataDir)
+	}
+	if migrated {
+		log.Printf("dados movidos para %s", cfg.DataDir)
+	} else if migrateErr != nil {
+		log.Printf("não deu para mover os dados antigos: %v", migrateErr)
 	}
 
 	// já tem um Meu Mangá rodando? só abre o navegador nele e sai
@@ -80,7 +110,7 @@ func main() {
 		shutdown()
 		return
 	}
-	// app de verdade (não o build de dev): atalho na Área de Trabalho (Windows)
+	// app de verdade (não o build de dev): atalho da versão portátil no Windows
 	if version != "dev" {
 		go ensureDesktopShortcut(cfg.DataDir)
 	}

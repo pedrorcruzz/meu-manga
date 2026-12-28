@@ -34,7 +34,7 @@ func runTray(a *app.App, shutdown func()) {
 		if hasShortcutMenu {
 			shortcut = systray.AddMenuItem(shortcutTitle, "Cria (ou refaz) o atalho do Meu Mangá na Área de Trabalho")
 		}
-		folder := systray.AddMenuItem("Abrir pasta do app", "Mostra onde o Meu Mangá está instalado")
+		folder := systray.AddMenuItem("Abrir pasta do app", "Abre a pasta do Meu Mangá (programa, banco e log)")
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("Sair", "Encerra o Meu Mangá")
 
@@ -84,7 +84,7 @@ func runTray(a *app.App, shutdown func()) {
 						flash(shortcut, "Atalho criado ✓")
 					}()
 				case <-folder.ClickedCh:
-					if err := revealApp(); err != nil {
+					if err := revealApp(a.DataDir()); err != nil {
 						log.Printf("pasta do app: %v", err)
 					}
 				case <-quit.ClickedCh:

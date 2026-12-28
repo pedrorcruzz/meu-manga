@@ -129,7 +129,7 @@ Cloudflare session.
 ## Persistence & rate-limit block
 
 Two concerns survive a restart, both in a local SQLite DB
-(`~/.meumanga/meumanga.db`, `infra/jobstore`):
+(`meumanga.db` in the app data dir, `infra/jobstore`):
 
 - **History** — every `Job` (per-chapter status + volume covers) is saved on each
   state change. On boot the `Downloader` reloads it; jobs left "running" are
@@ -160,8 +160,14 @@ and shows a session badge/banner driven by `/api/health`.
 
 `cmd/meumanga` starts the server, opens the default browser and shows a tray
 icon (`fyne.io/systray`) with **Abrir** and **Sair**. A second launch just opens
-the browser on the running instance (`/api/ping`). Logs go to
-`~/.meumanga/meumanga.log`. `scripts/package.sh` builds the per-OS package; the
+the browser on the running instance (`/api/ping`); `--quit` stops it (the
+Windows installer uses this). The app data dir (`config.DefaultDataDir`) is
+`%LOCALAPPDATA%\MeuManga` on Windows, `~/Library/Application Support/MeuManga`
+on macOS and `$XDG_DATA_HOME/meumanga` on Linux; the legacy `~/.meumanga` is
+migrated once on start. Logs go to `meumanga.log` there. On Windows the
+package is an Inno Setup wizard (`installer/windows/setup.iss`, art from
+`cmd/wizardart`) installing per-user into that same dir, plus a portable zip.
+`scripts/package.sh` builds the per-OS package; the
 `release` workflow runs it on Windows, macOS and Linux runners on every push to
 `main` and publishes a GitHub Release tagged from `VERSION`.
 
