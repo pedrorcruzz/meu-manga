@@ -36,6 +36,9 @@
 organizada. Você busca a obra, vê os capítulos, monta volumes (inclusive com capa) e
 baixa tudo em JPGs numerados, prontos pro seu leitor ou pro Kindle.
 
+É um **programa só** para Windows, macOS e Linux: dois cliques, ele abre no navegador
+e fica no ícone da bandeja até você sair.
+
 ### Recursos
 
 - **Buscar e baixar** por conectores (um site = um conector), em JPGs numerados
@@ -56,27 +59,66 @@ baixa tudo em JPGs numerados, prontos pro seu leitor ou pro Kindle.
   pode **reverter** quando quiser.
 - **Biblioteca "Meus Mangás"** e **histórico de downloads** com re-download por
   capítulo.
+- **App de verdade**: `.exe` no Windows, `.app` no macOS e AppImage no Linux, com
+  ícone na bandeja para abrir e sair.
 
-### Requisitos
+### 1. Download (recomendado)
 
-- <a href="https://go.dev/dl/" target="_blank" rel="noreferrer">Go</a> 1.25 ou mais recente (backend)
-- <a href="https://nodejs.org/" target="_blank" rel="noreferrer">Node</a> (serve o frontend)
-- <a href="https://bun.sh/" target="_blank" rel="noreferrer">Bun</a> (build e dependências do frontend)
-- Um navegador Chromium que você use (Chrome, Brave, Edge, Dia, Arc, Vivaldi, Opera)
+Baixe a versão do seu sistema na página de
+<a href="https://github.com/pedrorcruzz/meu-manga/releases/latest" target="_blank" rel="noreferrer"><strong>Releases</strong></a>.
+Não precisa instalar Go, Node nem nada: é um programa só.
 
-### 1. Instalação e uso
+| Sistema | Arquivo | Como abrir |
+|---|---|---|
+| **Windows** | `MeuManga-…-windows-x64.zip` | Extraia e dê dois cliques no `MeuManga.exe` |
+| **macOS** (Apple Silicon e Intel) | `MeuManga-…-macos.dmg` | Abra o `.dmg` e arraste o **Meu Mangá** para **Aplicativos** |
+| **Linux** | `MeuManga-…-linux-x86_64.AppImage` | Dê permissão de execução e dois cliques (ou use o `.tar.gz`) |
 
-No terminal, clone o projeto, entre na pasta e rode:
+O app abre sozinho no navegador (`http://localhost:8080`) e fica com o ícone na
+**bandeja do sistema** (na barra de menu, no Mac). Clicando no ícone você reabre o
+app ou **Sai**. Se abrir o programa de novo com ele já rodando, ele só abre o
+navegador.
+
+<details>
+<summary><strong>Primeira vez no macOS</strong> ("não pode ser aberto porque o desenvolvedor não pode ser verificado")</summary>
+
+<br>
+
+O app não é assinado com conta da Apple. Na primeira vez, clique com o **botão
+direito** no Meu Mangá em Aplicativos → **Abrir** → **Abrir**. Se o macOS não
+mostrar a opção, rode no Terminal:
 
 ```bash
-git clone https://github.com/pedrorcruzz/meu-manga.git
-cd meu-manga
-make
+xattr -dr com.apple.quarantine "/Applications/Meu Mangá.app"
 ```
 
-Só isso. O `make` baixa as dependências automaticamente (se ainda não tiver),
-compila, sobe tudo e abre o navegador em `http://localhost:3000`. Não precisa
-rodar `make install` antes.
+</details>
+
+<details>
+<summary><strong>Primeira vez no Windows</strong> (tela azul do SmartScreen)</summary>
+
+<br>
+
+Clique em **Mais informações** → **Executar assim mesmo**. Isso aparece porque o
+`.exe` não tem certificado pago de assinatura.
+
+</details>
+
+<details>
+<summary><strong>Linux</strong>: AppImage e bandeja</summary>
+
+<br>
+
+```bash
+chmod +x MeuManga-*-linux-x86_64.AppImage
+./MeuManga-*-linux-x86_64.AppImage
+```
+
+O ícone na bandeja usa o padrão StatusNotifierItem (KDE, XFCE, Cinnamon e GNOME
+com a extensão *AppIndicator*). Sem bandeja o app funciona igual; para sair, use
+o botão **Encerrar** dentro do app.
+
+</details>
 
 **Estrutura dos arquivos baixados:**
 
@@ -90,21 +132,11 @@ Downloads/
             └── ...
 ```
 
-### 2. Comandos
+**Encerrar o programa:** pelo ícone na bandeja (**Sair**) ou pelo botão
+**Encerrar** no canto superior direito do app. Os dois desligam tudo e liberam a
+porta.
 
-| Comando          | O que faz                                                        |
-|------------------|------------------------------------------------------------------|
-| `make`           | Instala deps (se preciso), compila e sobe tudo e abre o navegador |
-| `make start`     | Igual ao `make`                                                  |
-| `make localhost` | Sobe em modo dev (Vite HMR, hot-reload) — também instala deps    |
-| `make stop`      | Encerra tudo, libera as portas e apaga os builds                 |
-| `make install`   | Baixa as dependências do backend e do frontend (opcional)        |
-
-**Encerrar o programa:** dá pra encerrar de duas formas, rodando `make stop` no terminal
-ou clicando no botão **Encerrar** no canto superior direito do app. Os dois desligam o
-backend e o frontend e liberam as portas 8080 e 3000.
-
-### 3. Conectores
+### 2. Conectores
 
 O Meu Mangá busca os mangás através de conectores. Cada site é um conector.
 
@@ -115,14 +147,52 @@ O Meu Mangá busca os mangás através de conectores. Cada site é um conector.
 
 Mangás em PT-BR. O site é protegido por Cloudflare, então, uma vez, abra
 <a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
-no seu navegador e passe o desafio "Um momento…". O app reaproveita esse cookie
-automaticamente para acessar o site. Se o badge de sessão ficar vermelho, é só refazer
-isso (tem um botão no aviso).
+no seu navegador e passe o desafio "Um momento…". O app acha esse cookie
+sozinho (Chrome, Edge, Brave, Opera, Opera GX, Vivaldi, Arc, Dia…) e usa o mesmo
+"jeito" do seu navegador para acessar o site. Se o aviso de sessão aparecer, é só
+refazer isso. Ele explica o que faltou.
+
+- **Windows + Chrome/Edge:** esses dois protegem os cookies de um jeito que
+  outros programas não conseguem ler. Use **Brave**, **Opera/Opera GX** ou
+  **Vivaldi** para passar o desafio, ou use **Colar cookie** no aviso (o
+  passo a passo aparece lá: `F12` → Application → Cookies → `cf_clearance`).
+- **Windows, outros navegadores:** se o aviso disser que o navegador está
+  travando o arquivo, feche ele por completo (inclusive da bandeja) e espere
+  alguns segundos.
 
 Ao baixar muitos capítulos, o site pode pedir um captcha do leitor. O app avisa qual
 capítulo precisa; é só abrir ele no navegador e resolver.
 
 </details>
+
+### 3. Para desenvolvedores
+
+Requisitos: <a href="https://go.dev/dl/" target="_blank" rel="noreferrer">Go</a> 1.27.5+,
+<a href="https://bun.sh/" target="_blank" rel="noreferrer">Bun</a> e
+<a href="https://nodejs.org/" target="_blank" rel="noreferrer">Node</a> (só para compilar o frontend).
+No Windows, rode o `make` pelo Git Bash.
+
+```bash
+git clone https://github.com/pedrorcruzz/meu-manga.git
+cd meu-manga
+make
+```
+
+O `make` baixa as dependências (se precisar), compila o frontend, embute ele no
+binário Go e sobe tudo em `http://localhost:8080`.
+
+| Comando          | O que faz                                                          |
+|------------------|--------------------------------------------------------------------|
+| `make`           | Instala deps (se preciso), compila e sobe o app em segundo plano    |
+| `make app`       | Compila e abre como o executável da release (com ícone na bandeja) |
+| `make localhost` | Modo dev: backend + Vite com hot-reload em `:3000`                 |
+| `make stop`      | Encerra tudo e libera as portas                                    |
+| `make test`      | Roda os testes do backend                                          |
+| `make package`   | Gera o pacote da release do seu sistema em `dist/`                 |
+
+Cada push na `main` gera uma release automática pelo GitHub Actions (Windows,
+macOS e Linux), com a versão do arquivo `VERSION`. A arquitetura está em
+[docs/architecture.md](docs/architecture.md).
 
 <br>
 
