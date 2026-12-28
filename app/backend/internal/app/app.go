@@ -176,9 +176,15 @@ func New(cfg config.Config, opts Options) (*App, error) {
 			filepath.Join(cfg.DataDir, "verificacao"),
 			"https://"+sakura.Host+"/", sakura.Host, done, 10*time.Minute)
 		if err != nil {
+			log.Printf("verificação: %v", err)
 			return err
 		}
-		return sess.SetManual(ctx, got.Clearance, got.UserAgent)
+		if err := sess.SetManual(ctx, got.Clearance, got.UserAgent); err != nil {
+			log.Printf("verificação: o site recusou o cookie (%s): %v", got.UserAgent, err)
+			return err
+		}
+		log.Printf("verificação: sessão ok")
+		return nil
 	}
 	solveFinish := func() {
 		solveMu.Lock()
