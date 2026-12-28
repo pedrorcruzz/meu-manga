@@ -3,7 +3,7 @@
 # Dispara em push na `main` (merge do PR develop → main). Roda o mesmo gate do ci.yml,
 # resolve a tag vX.Y.Z a partir do arquivo VERSION (com AUTO-BUMP de patch se a tag já existir,
 # commitando de volta na main com [skip ci]) e builda um pacote por sistema:
-#   - Windows: MeuManga.exe (com ícone, sem console) dentro de um .zip
+#   - Windows: MeuManga-<versão>-windows-x64.exe (com ícone, sem console) + o mesmo num .zip
 #   - macOS:   Meu Mangá.app universal (Apple Silicon + Intel) dentro de um .dmg
 #   - Linux:   .AppImage (clique duplo) + .tar.gz com o binário puro
 # Cada pacote é um binário só: o backend Go serve a API e a UI (SPA embutida) e fica na
@@ -155,7 +155,7 @@ jobs:
 
             | Sistema | Arquivo | Como abrir |
             |---|---|---|
-            | **Windows** | `MeuManga-*-windows-x64.zip` | Extraia e dê dois cliques no `MeuManga.exe` |
+            | **Windows** | `MeuManga-*-windows-x64.exe` (ou o `.zip` com o mesmo `.exe`) | Dois cliques no `.exe` (na 1ª vez: **Mais informações** → **Executar assim mesmo**) |
             | **macOS** (Apple Silicon e Intel) | `MeuManga-*-macos.dmg` | Abra o `.dmg`, arraste o **Meu Mangá** para Aplicativos. Na 1ª vez: botão direito → **Abrir** |
             | **Linux** | `MeuManga-*-linux-x86_64.AppImage` | `chmod +x` no arquivo e dê dois cliques (ou use o `.tar.gz`) |
 

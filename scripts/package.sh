@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Empacota o Meu Mangá para o sistema atual, em dist/:
-#   Windows → MeuManga-<versão>-windows-x64.zip   (MeuManga.exe com ícone)
+#   Windows → MeuManga-<versão>-windows-x64.exe   (com ícone, sem console) + o mesmo num .zip
 #   macOS   → MeuManga-<versão>-macos.dmg         (Meu Mangá.app universal arm64+intel)
 #   Linux   → MeuManga-<versão>-linux-x86_64.AppImage + .tar.gz do binário
 #
@@ -45,6 +45,11 @@ package_windows() {
 	(cd "$BACKEND" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 		go build -trimpath -ldflags "$LDFLAGS -H windowsgui" -o "$WORK/MeuManga.exe" ./cmd/meumanga)
 	rm -f "$BACKEND"/cmd/meumanga/*.syso
+	local exe="$OUT/MeuManga-$VERSION-windows-x64.exe"
+	cp "$WORK/MeuManga.exe" "$exe"
+	echo "✓ $exe"
+
+	# o mesmo .exe num .zip (alguns navegadores/antivírus barram .exe solto)
 	local zip="$OUT/MeuManga-$VERSION-windows-x64.zip"
 	rm -f "$zip"
 	if command -v zip >/dev/null 2>&1; then
