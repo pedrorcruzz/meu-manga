@@ -71,7 +71,7 @@ func TestPacingIsGlobalAcrossJobs(t *testing.T) {
 	src := &fakeSource{}
 	const gap, batchPause = 40 * time.Millisecond, 200 * time.Millisecond
 	d := NewDownloader(fakeReg{src}, nopSaver{}, NewEventBus(),
-		WithChapterDelay(gap), WithBatches(2, batchPause))
+		WithPacing(Pacing{ChapterDelay: gap, BatchSize: 2, BatchPause: batchPause}))
 
 	var ids []string
 	for k := 0; k < 3; k++ { // 3 jobs de 2 capítulos, enfileirados juntos

@@ -26,7 +26,7 @@ import { useSessionContext } from '~/context/session'
 import { useAsync } from '~/hooks/useAsync'
 import { useIncremental } from '~/hooks/useIncremental'
 import { setPendingDownload } from '~/lib/pendingDownload'
-import { pacingNotice } from '~/lib/pacing'
+import { pacingNotice, usePacing } from '~/lib/pacing'
 import { thumbSrc } from '~/utils/img'
 
 export const Route = createFileRoute('/obra/$source/$slug')({
@@ -206,6 +206,8 @@ function ObraPage() {
     setSelFilter('all')
     setFilter('')
   }
+
+  const pacing = usePacing()
 
   async function submitDownload(chapters: Chapter[], volumes?: VolumeInput[]) {
     if (!data) return
@@ -628,7 +630,15 @@ function ObraPage() {
                 <span>
                   {pacingNotice(
                     selected.size > 0 ? selected.size : sortedChapters.length,
+                    pacing,
                   )}{' '}
+                  <Link
+                    to="/configuracoes"
+                    className="underline decoration-amber-200/30 underline-offset-2 hover:text-amber-100"
+                  >
+                    Ajustar ritmo
+                  </Link>
+                  .{' '}
                   {selected.size > 0 ? 'Selecionados' : '“Baixar todos”'}{' '}
                   segue esse ritmo sozinho — pode deixar rodando.
                 </span>

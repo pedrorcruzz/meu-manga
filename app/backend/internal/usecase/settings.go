@@ -3,7 +3,9 @@ package usecase
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"time"
 )
 
 // DirStore is the storage root the settings can read and change.
@@ -52,7 +54,21 @@ const (
 	volumeFormatKey = "volume_name_format"
 	mangaFolderKey  = "manga_folder"
 	downloadDirKey  = "download_dir"
+	pacingKey       = "download_pacing"
 )
+
+// Pacer é quem aplica o ritmo anti-bloqueio (o Downloader).
+type Pacer interface {
+	Pacing() Pacing
+	SetPacing(Pacing) error
+}
+
+// pacingDTO é o formato persistido (e exposto na API), em milissegundos.
+type pacingDTO struct {
+	ChapterDelayMs int64 `json:"chapterDelayMs"`
+	BatchSize      int   `json:"batchSize"`
+	BatchPauseMs   int64 `json:"batchPauseMs"`
+}
 
 // Settings manages the download directory preference plus small persisted
 // preferences (volume-name format, last opened manga folder).
@@ -60,6 +76,72 @@ type Settings struct {
 	store  DirStore
 	picker FolderPicker
 	kv     SettingsKV
+	pacer  Pacer // nil = sem ritmo configurável
+}
+
+// SetPacer liga o ritmo de download às configurações e reaplica o ritmo salvo
+// no SQLite (se houver), para a escolha sobreviver ao fechar o app.
+func (s *Settings) SetPacer(p Pacer) {
+	s.pacer = p
+	if s.kv == nil || p == nil {
+		return
+	}
+	raw, ok, err := s.kv.GetSetting(pacingKey)
+	if err != nil || !ok {
+		return
+	}
+	var dto pacingDTO
+	if json.Unmarshal([]byte(raw), &dto) != nil {
+		return
+	}
+	_ = p.SetPacing(dto.toPacing()) // inválido = fica o padrão
+}
+
+func (d pacingDTO) toPacing() Pacing {
+	return Pacing{
+		ChapterDelay: time.Duration(d.ChapterDelayMs) * time.Millisecond,
+		BatchSize:    d.BatchSize,
+		BatchPause:   time.Duration(d.BatchPauseMs) * time.Millisecond,
+	}
+}
+
+func toPacingDTO(p Pacing) pacingDTO {
+	return pacingDTO{
+		ChapterDelayMs: p.ChapterDelay.Milliseconds(),
+		BatchSize:      p.BatchSize,
+		BatchPauseMs:   p.BatchPause.Milliseconds(),
+	}
+}
+
+// PacingView é o ritmo atual + o recomendado, para a tela de Configurações.
+type PacingView struct {
+	pacingDTO
+	Recommended pacingDTO `json:"recommended"`
+}
+
+// Pacing devolve o ritmo atual e o recomendado.
+func (s *Settings) Pacing() PacingView {
+	cur := DefaultPacing
+	if s.pacer != nil {
+		cur = s.pacer.Pacing()
+	}
+	return PacingView{pacingDTO: toPacingDTO(cur), Recommended: toPacingDTO(DefaultPacing)}
+}
+
+// SetPacing valida, aplica na hora (próximo capítulo) e persiste o ritmo.
+func (s *Settings) SetPacing(chapterDelayMs int64, batchSize int, batchPauseMs int64) error {
+	if s.pacer == nil {
+		return errors.New("ritmo de download indisponível")
+	}
+	dto := pacingDTO{ChapterDelayMs: chapterDelayMs, BatchSize: batchSize, BatchPauseMs: batchPauseMs}
+	if err := s.pacer.SetPacing(dto.toPacing()); err != nil {
+		return err
+	}
+	if s.kv == nil {
+		return nil
+	}
+	b, _ := json.Marshal(dto)
+	return s.kv.SetSetting(pacingKey, string(b))
 }
 
 // NewSettings builds a Settings use case. `kv` pode ser nil (preferências extras

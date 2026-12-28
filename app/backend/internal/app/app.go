@@ -112,17 +112,24 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	}
 
 	bus := usecase.NewEventBus()
-	library := usecase.NewLibrary(reg)
+	// conectores desativados nas Configurações somem da busca e recusam downloads
+	connectors := usecase.NewConnectors(reg, history)
+	library := usecase.NewLibrary(connectors)
 	library.SetGate(gate)
-	downloader := usecase.NewDownloader(reg, store, bus,
+	downloader := usecase.NewDownloader(connectors, store, bus,
 		usecase.WithRepo(history),
 		usecase.WithGate(gate),
-		usecase.WithChapterDelay(cfg.ChapterDelay),
-		usecase.WithBatches(cfg.BatchSize, cfg.BatchPause),
+		usecase.WithPacing(usecase.Pacing{
+			ChapterDelay: cfg.ChapterDelay,
+			BatchSize:    cfg.BatchSize,
+			BatchPause:   cfg.BatchPause,
+		}),
 		usecase.WithRetention(cfg.HistoryRetention))
 	settings := usecase.NewSettings(store, dialog.New(), history)
 	// reaplica a pasta de download escolhida pelo usuário e persistida no SQLite
 	settings.RestoreDownloadDir()
+	// ritmo anti-bloqueio: o salvo na tela de Configurações vence o padrão/env
+	settings.SetPacer(downloader)
 	// editor "Consertar volumes": lê/edita a pasta em disco (mesmo store), com
 	// guard contra corrida com downloads em andamento.
 	editor := usecase.NewMangaEditor(store, downloader, history)
@@ -140,6 +147,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	a := &App{cfg: cfg, engine: engine, history: history, quit: make(chan struct{})}
 
 	server := httpapi.New(httpapi.Deps{
+		Connectors:   connectors,
 		Library:      library,
 		Downloads:    downloader,
 		Settings:     settings,

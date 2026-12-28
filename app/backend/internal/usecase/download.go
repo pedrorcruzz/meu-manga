@@ -48,11 +48,10 @@ type Downloader struct {
 	store PageSaver
 	bus   *EventBus
 
-	gate      *domain.RateGate     // nil = sem gate de rate-limit
-	repo      JobRepo              // nil = histórico só em memória
-	now       func() time.Time     // injetável para testes
-	delay     func() time.Duration // espera entre capítulos (throttle)
-	retention time.Duration        // poda jobs finalizados mais velhos (0 = nunca)
+	gate      *domain.RateGate // nil = sem gate de rate-limit
+	repo      JobRepo          // nil = histórico só em memória
+	now       func() time.Time // injetável para testes
+	retention time.Duration    // poda jobs finalizados mais velhos (0 = nunca)
 
 	// slot serializa o download de capítulos em TODO o app: um capítulo por vez,
 	// mesmo com vários jobs (baixar por volume, refazer etc.). É o que impede a
@@ -63,11 +62,11 @@ type Downloader struct {
 	// então não precisam de lock próprio. A pausa entre capítulos e entre lotes
 	// vale para o app inteiro: antes ela era por job, e com vários jobs um
 	// pegava a vaga enquanto o outro "pausava" — na prática, sem pausa nenhuma.
-	batchSize  int                  // capítulos por lote antes da pausa longa (0 = sem lotes)
-	batchPause func() time.Duration // pausa longa entre lotes (com jitter)
-	lastEnd    time.Time            // fim do último capítulo baixado (qualquer job)
-	inBatch    int                  // capítulos já baixados no lote atual
-	extraDelay time.Duration        // backoff adaptativo: cresce a cada bloqueio sofrido
+	pacingMu   sync.Mutex // protege pacing (mudável pela tela de Configurações)
+	pacing     Pacing
+	lastEnd    time.Time     // fim do último capítulo baixado (qualquer job)
+	inBatch    int           // capítulos já baixados no lote atual
+	extraDelay time.Duration // backoff adaptativo: cresce a cada bloqueio sofrido
 
 	mu      sync.Mutex
 	jobs    map[string]*domain.Job
@@ -95,32 +94,67 @@ func WithRetention(d time.Duration) Option {
 	return func(dl *Downloader) { dl.retention = d }
 }
 
-// WithChapterDelay adiciona uma espera (com jitter) entre capítulos, para ir
-// mais devagar e reduzir o risco de disparar o rate-limit do site.
-func WithChapterDelay(base time.Duration) Option {
-	return func(d *Downloader) {
-		if base <= 0 {
-			return
-		}
-		d.delay = func() time.Duration {
-			return base + time.Duration(rand.Int63n(int64(base/2)+1))
-		}
-	}
+// Pacing é o ritmo anti-bloqueio: intervalo entre capítulos e pausa longa a
+// cada lote. Ajustável na tela de Configurações; os valores recebem jitter
+// (+até 50%) na hora de esperar, para não parecer robô.
+type Pacing struct {
+	ChapterDelay time.Duration // intervalo base entre capítulos
+	BatchSize    int           // capítulos por lote (0 = sem lotes)
+	BatchPause   time.Duration // pausa base entre lotes
 }
 
-// WithBatches agrupa os downloads em lotes: depois de `size` capítulos seguidos
-// (em todo o app), espera `pause` (+ jitter) antes do próximo. É o que deixa o
-// "baixar todos" passar sem o site detectar atividade incomum.
-func WithBatches(size int, pause time.Duration) Option {
-	return func(d *Downloader) {
-		if size <= 0 || pause <= 0 {
-			return
-		}
-		d.batchSize = size
-		d.batchPause = func() time.Duration {
-			return pause + time.Duration(rand.Int63n(int64(pause/2)+1))
-		}
+// DefaultPacing é o ritmo recomendado: passa no Sakura sem disparar o
+// bloqueio por "atividade incomum" na prática.
+var DefaultPacing = Pacing{ChapterDelay: 8 * time.Second, BatchSize: 5, BatchPause: 90 * time.Second}
+
+// Limites aceitos pela tela de Configurações.
+const (
+	MaxChapterDelay = 5 * time.Minute
+	MaxBatchSize    = 100
+	MaxBatchPause   = 30 * time.Minute
+)
+
+// Validate confere os limites do ritmo.
+func (p Pacing) Validate() error {
+	if p.ChapterDelay < 0 || p.ChapterDelay > MaxChapterDelay {
+		return fmt.Errorf("intervalo entre capítulos fora do limite (0 a %v)", MaxChapterDelay)
 	}
+	if p.BatchSize < 0 || p.BatchSize > MaxBatchSize {
+		return fmt.Errorf("tamanho do lote fora do limite (0 a %d)", MaxBatchSize)
+	}
+	if p.BatchPause < 0 || p.BatchPause > MaxBatchPause {
+		return fmt.Errorf("pausa entre lotes fora do limite (0 a %v)", MaxBatchPause)
+	}
+	return nil
+}
+
+// jitter soma até 50% aleatórios a d.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	return d + time.Duration(rand.Int63n(int64(d/2)+1))
+}
+
+// WithPacing define o ritmo inicial (padrão: DefaultPacing).
+func WithPacing(p Pacing) Option { return func(d *Downloader) { d.pacing = p } }
+
+// Pacing devolve o ritmo atual.
+func (d *Downloader) Pacing() Pacing {
+	d.pacingMu.Lock()
+	defer d.pacingMu.Unlock()
+	return d.pacing
+}
+
+// SetPacing troca o ritmo em tempo real: vale a partir do próximo capítulo.
+func (d *Downloader) SetPacing(p Pacing) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	d.pacingMu.Lock()
+	d.pacing = p
+	d.pacingMu.Unlock()
+	return nil
 }
 
 // maxExtraDelay limita o backoff adaptativo entre capítulos.
@@ -130,15 +164,14 @@ const maxExtraDelay = 2 * time.Minute
 // throttle) é ligada via Option.
 func NewDownloader(reg SourceRegistry, store PageSaver, bus *EventBus, opts ...Option) *Downloader {
 	d := &Downloader{
-		reg:        reg,
-		store:      store,
-		bus:        bus,
-		now:        time.Now,
-		delay:      func() time.Duration { return 0 },
-		batchPause: func() time.Duration { return 0 },
-		slot:       make(chan struct{}, 1), // 1 = um capítulo por vez em todo o app
-		jobs:       map[string]*domain.Job{},
-		cancels:    map[string]context.CancelFunc{},
+		reg:     reg,
+		store:   store,
+		bus:     bus,
+		now:     time.Now,
+		pacing:  DefaultPacing,
+		slot:    make(chan struct{}, 1), // 1 = um capítulo por vez em todo o app
+		jobs:    map[string]*domain.Job{},
+		cancels: map[string]context.CancelFunc{},
 	}
 	for _, o := range opts {
 		o(d)
@@ -508,21 +541,21 @@ func (d *Downloader) waitTurn(ctx context.Context, jobID string) bool {
 	if d.lastEnd.IsZero() {
 		return true // primeiro capítulo desde que o app abriu
 	}
+	p := d.Pacing()
 	idle := d.now().Sub(d.lastEnd)
 	var wait time.Duration
 	reason := ""
-	if d.batchSize > 0 && d.inBatch >= d.batchSize {
-		bp := d.batchPause()
-		if idle < bp {
+	if p.BatchSize > 0 && d.inBatch >= p.BatchSize {
+		if bp := jitter(p.BatchPause); idle < bp {
 			wait = bp - idle
-			reason = fmt.Sprintf("pausa entre lotes de %d capítulos (anti-bloqueio do site)", d.batchSize)
+			reason = fmt.Sprintf("pausa entre lotes de %d capítulos (anti-bloqueio do site)", p.BatchSize)
 		}
 		d.inBatch = 0
 	} else {
-		if d.batchSize > 0 && idle >= d.batchPause() {
+		if p.BatchSize > 0 && idle >= p.BatchPause {
 			d.inBatch = 0 // ficou ocioso: o site já esfriou, lote novo
 		}
-		if gap := d.delay() + d.extraDelay; idle < gap {
+		if gap := jitter(p.ChapterDelay) + d.extraDelay; idle < gap {
 			wait = gap - idle
 			reason = "intervalo entre capítulos (anti-bloqueio do site)"
 		}

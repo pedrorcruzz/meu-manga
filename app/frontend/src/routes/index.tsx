@@ -19,6 +19,8 @@ function SearchPage() {
   const [error, setError] = useState<string | null>(null)
   const [isSessionError, setIsSessionError] = useState(false)
   const [open, setOpen] = useState(false)
+  // nenhum conector ativo: a busca não tem onde procurar
+  const [noSources, setNoSources] = useState(false)
 
   // cache por termo (normalizado) - evita re-buscar o que já foi digitado
   const cache = useRef(new Map<string, SearchResult[]>())
@@ -46,8 +48,27 @@ function SearchPage() {
       setError(null)
       setIsSessionError(false)
       try {
-        const r = await api.search('sakura', q)
+        // busca em todos os conectores ativos (Configurações → Conectores)
+        const sources = await api.sources()
+        if (id !== reqId.current) return
+        if (sources.length === 0) {
+          setNoSources(true)
+          setResults([])
+          return
+        }
+        setNoSources(false)
+        const settled = await Promise.allSettled(
+          sources.map((s) => api.search(s.id, q)),
+        )
         if (id !== reqId.current) return // resposta obsoleta
+        const ok = settled.flatMap((x) =>
+          x.status === 'fulfilled' ? x.value : [],
+        )
+        const firstErr = settled.find((x) => x.status === 'rejected')
+        // todas falharam: propaga o erro (ex.: sessão Cloudflare)
+        if (ok.length === 0 && firstErr && firstErr.status === 'rejected')
+          throw firstErr.reason
+        const r = ok
         cache.current.set(key, r)
         setResults(r)
       } catch (err) {
@@ -124,7 +145,18 @@ function SearchPage() {
 
         {showPanel && (
           <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-[52vh] overflow-auto rounded-xl border border-neutral-800 bg-neutral-950/95 p-1.5 shadow-2xl backdrop-blur">
-            {error ? (
+            {noSources ? (
+              <p className="rounded-lg px-3 py-2.5 text-sm text-amber-300">
+                Nenhum conector ativo.{' '}
+                <Link
+                  to="/configuracoes"
+                  className="underline underline-offset-2 hover:text-amber-100"
+                >
+                  Ative um em Configurações
+                </Link>
+                .
+              </p>
+            ) : error ? (
               <p
                 className={`rounded-lg px-3 py-2.5 text-sm ${
                   isSessionError ? 'text-amber-300' : 'text-red-400'

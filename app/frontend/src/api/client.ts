@@ -425,6 +425,23 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
+/** Ritmo anti-bloqueio dos downloads (tela de Configurações), em ms. */
+export interface PacingDTO {
+  chapterDelayMs: number
+  batchSize: number
+  batchPauseMs: number
+}
+
+/** Conector (fonte/site) com o estado da tela de Configurações. */
+export interface Connector extends Source {
+  enabled: boolean
+}
+
+export interface PacingSettings extends PacingDTO {
+  /** Padrão recomendado pelo app. */
+  recommended: PacingDTO
+}
+
 export const api = {
   health: () => req<Health>('/health'),
   /** Informa o UA deste navegador: o backend testa ele junto do cookie. */
@@ -525,6 +542,23 @@ export const api = {
   clearMounts: () =>
     req<{ removed: number }>('/mounts', { method: 'DELETE' }),
   getSettings: () => req<Settings>('/settings'),
+  connectors: () => req<Connector[]>('/connectors'),
+  setConnector: (id: string, enabled: boolean) =>
+    req<Connector[]>(`/connectors/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  setAllConnectors: (enabled: boolean) =>
+    req<Connector[]>('/connectors', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  getPacing: () => req<PacingSettings>('/settings/pacing'),
+  updatePacing: (body: PacingDTO) =>
+    req<PacingSettings>('/settings/pacing', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   updateSettings: (body: Partial<Settings>) =>
     req<Settings>('/settings', {
       method: 'PUT',

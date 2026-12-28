@@ -50,7 +50,7 @@ import { VolumeEditor } from '~/components/VolumeEditor'
 import { useSessionContext } from '~/context/session'
 import { useAsync } from '~/hooks/useAsync'
 import { useIncremental } from '~/hooks/useIncremental'
-import { pacingNotice } from '~/lib/pacing'
+import { pacingNotice, usePacing } from '~/lib/pacing'
 import {
   takePendingDownload,
   type PendingDownload,
@@ -631,6 +631,7 @@ function PendingVolumesPanel({
     return c
   }, [pending.volumes, statuses])
 
+  const pacing = usePacing()
   // Capítulos que "Baixar todos" vai enfileirar (volumes ainda não baixados),
   // para o aviso de tempo estimado.
   const pendingChapterCount = pending.volumes
@@ -789,7 +790,7 @@ function PendingVolumesPanel({
               <span className="font-semibold text-amber-100">
                 todos os {pending.volumes.length} volumes
               </span>{' '}
-              de uma vez. Vai demorar: {pacingNotice(pendingChapterCount)} Se
+              de uma vez. Vai demorar: {pacingNotice(pendingChapterCount, pacing)} Se
               mesmo assim o site bloquear, o download{' '}
               <span className="font-semibold text-amber-100">não para</span>:
               aguarda a liberação e continua sozinho.
