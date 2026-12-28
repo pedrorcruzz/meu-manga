@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"runtime"
@@ -16,13 +17,11 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
-func flagName(s string) flags.Flag { return flags.Flag(s) }
-
-// ErrNoClearance: a janela fechou sem o cookie do Cloudflare (desafio não passou).
-var ErrNoClearance = errors.New("não achei a verificação — passe o desafio até o site abrir e só então clique em Pronto")
+// ErrNoClearance: o perfil não tinha o cookie do Cloudflare (desafio não passou).
+var ErrNoClearance = errors.New("não achei a verificação: passe o desafio até o Sakura Mangás abrir e só então clique em Pronto")
 
 // ErrSolveTimeout: o desafio não foi resolvido dentro do prazo.
-var ErrSolveTimeout = errors.New("o tempo para passar o desafio acabou — tente de novo")
+var ErrSolveTimeout = errors.New("o tempo para passar o desafio acabou, tente de novo")
 
 // Solved é o que a janela de verificação captou: o cookie do Cloudflare e o
 // User-Agent exato do navegador que o ganhou (o cookie só vale com esse UA).
@@ -31,16 +30,21 @@ type Solved struct {
 	UserAgent string
 }
 
-// SolveChallenge abre o navegador instalado (Chrome, Edge…) numa janela NORMAL,
-// num perfil próprio do app, para o usuário passar o desafio do Cloudflare.
+// SolveChallenge abre o navegador instalado (Chrome, Edge…) numa janela
+// NORMAL, num perfil próprio do app, para o usuário passar o desafio do
+// Cloudflare.
 //
-// Durante o desafio não há nenhuma automação ligada: com o navegador sob
-// controle (CDP), o Cloudflare percebe e fica em loop no "Just a moment...".
-// Quando o usuário fecha a janela (ou avisa por `done`), o app reabre o mesmo
-// perfil escondido e pede o cookie ao PRÓPRIO navegador, que o descriptografa.
-// Assim não dependemos de ler o arquivo de cookies, que o Chrome/Edge no
-// Windows protegem (criptografia App-Bound) — era por isso que o Edge
-// resolvia o desafio mas o app nunca "pegava".
+// Durante o desafio o navegador não tem NENHUM controle ligado: com automação
+// ou mesmo só com a porta de depuração aberta, o Cloudflare percebe e fica em
+// loop no "Just a moment...".
+//
+// O fim é detectado pela trava do perfil (o navegador a segura enquanto está
+// aberto), não pelo processo que abrimos: o Edge no Windows repassa a janela
+// para outro processo e continua em segundo plano, e esperar o processo
+// deixava o app preso. No "Pronto" (`done`), fechamos todos os processos que
+// usam o perfil. Com o perfil livre, reabrimos escondido e pedimos o cookie
+// ao PRÓPRIO navegador, que o descriptografa (o arquivo de cookies do
+// Chrome/Edge no Windows é protegido e não dá para ler de fora).
 func SolveChallenge(ctx context.Context, bin, profileDir, url, host string, done <-chan struct{}, timeout time.Duration) (Solved, error) {
 	if bin == "" {
 		b, err := launcher.NewBrowser().Get() // Chromium do rod (baixa na 1ª vez)
@@ -52,34 +56,123 @@ func SolveChallenge(ctx context.Context, bin, profileDir, url, host string, done
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return Solved{}, err
 	}
+	// sobra de uma verificação anterior (ex.: Edge preso em segundo plano)
+	if profileInUse(profileDir) {
+		log.Printf("verificação: fechando janela anterior")
+		closeProfile(profileDir)
+	}
 
 	args := append([]string{
 		"--user-data-dir=" + profileDir,
 		"--no-first-run",
 		"--no-default-browser-check",
+		"--disable-background-mode", // fechou a janela = fechou o navegador
 		"--new-window",
 	}, keyFlags()...)
 	cmd := exec.Command(bin, append(args, url)...)
+	log.Printf("verificação: abrindo %s", bin)
 	if err := cmd.Start(); err != nil {
 		return Solved{}, fmt.Errorf("abrir o navegador: %w", err)
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
+	go func() { _ = cmd.Wait() }() // o processo pode repassar a janela e sair
 
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-exited: // usuário fechou o navegador
-	case <-done: // usuário clicou em "Pronto" no app
-		closeGracefully(cmd, exited)
-	case <-ctx.Done():
-		closeGracefully(cmd, exited)
-		return Solved{}, ctx.Err()
-	case <-timer.C:
-		closeGracefully(cmd, exited)
-		return Solved{}, ErrSolveTimeout
+	// espera o navegador assumir o perfil
+	opened := false
+	for i := 0; i < 60 && !opened; i++ {
+		select {
+		case <-ctx.Done():
+			return Solved{}, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		opened = profileInUse(profileDir)
 	}
-	return readClearance(bin, profileDir, host)
+	if !opened {
+		return Solved{}, errors.New("o navegador não abriu a janela de verificação: feche-o por completo e tente de novo")
+	}
+	log.Printf("verificação: janela aberta")
+
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			log.Printf("verificação: usuário clicou em Pronto")
+			closeProfile(profileDir)
+			return readClearance(ctx, bin, profileDir, host)
+		case <-ctx.Done():
+			closeProfile(profileDir)
+			return Solved{}, ctx.Err()
+		case <-deadline.C:
+			closeProfile(profileDir)
+			return Solved{}, ErrSolveTimeout
+		case <-tick.C:
+			if !profileInUse(profileDir) {
+				log.Printf("verificação: janela fechada")
+				return readClearance(ctx, bin, profileDir, host)
+			}
+		}
+	}
+}
+
+// closeProfile pede para fechar, como o usuário fecharia (o navegador grava os
+// cookies no disco ao sair), todo processo que usa o perfil; se não sair, mata.
+func closeProfile(profileDir string) {
+	closeProcesses(profileDir, false)
+	for i := 0; i < 30; i++ {
+		if !profileInUse(profileDir) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	log.Printf("verificação: o navegador não fechou, forçando")
+	closeProcesses(profileDir, true)
+	time.Sleep(2 * time.Second)
+}
+
+// readClearance reabre o perfil escondido e lê o cf_clearance pelo próprio
+// navegador, junto com o User-Agent dele (sem o "Headless").
+func readClearance(ctx context.Context, bin, profileDir, host string) (Solved, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	l := launcher.New().Context(ctx).Bin(bin).Headless(true).Leakless(false).UserDataDir(profileDir)
+	for _, f := range keyFlags() {
+		name, val, _ := strings.Cut(strings.TrimPrefix(f, "--"), "=")
+		if val == "" {
+			l = l.Set(flags.Flag(name))
+		} else {
+			l = l.Set(flags.Flag(name), val)
+		}
+	}
+	u, err := l.Launch()
+	if err != nil {
+		return Solved{}, fmt.Errorf("ler a verificação: %w", err)
+	}
+	defer l.Kill()
+	b := rod.New().Context(ctx).ControlURL(u)
+	if err := b.Connect(); err != nil {
+		return Solved{}, fmt.Errorf("ler a verificação: %w", err)
+	}
+	defer func() { _ = b.Close() }()
+	ver, err := proto.BrowserGetVersion{}.Call(b)
+	if err != nil {
+		return Solved{}, err
+	}
+	res, err := proto.StorageGetCookies{}.Call(b)
+	if err != nil {
+		return Solved{}, err
+	}
+	for _, c := range res.Cookies {
+		if c.Name == "cf_clearance" && c.Value != "" &&
+			strings.HasSuffix(strings.TrimPrefix(c.Domain, "."), host) {
+			log.Printf("verificação: cookie lido (%s)", ver.Product)
+			ua := strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+			return Solved{Clearance: c.Value, UserAgent: ua}, nil
+		}
+	}
+	log.Printf("verificação: sem cf_clearance no perfil")
+	return Solved{}, ErrNoClearance
 }
 
 // keyFlags fixa a chave que criptografa os cookies do perfil, igual nas duas
@@ -94,64 +187,4 @@ func keyFlags() []string {
 		return []string{"--password-store=basic"}
 	}
 	return nil
-}
-
-// closeGracefully pede para o navegador fechar como se o usuário fechasse a
-// janela (ele grava os cookies no disco ao sair); se não sair, mata.
-func closeGracefully(cmd *exec.Cmd, exited <-chan struct{}) {
-	if runtime.GOOS == "windows" {
-		// sem /F: manda WM_CLOSE, o navegador fecha normal
-		_ = exec.Command("taskkill", "/PID", fmt.Sprint(cmd.Process.Pid)).Run()
-	} else {
-		_ = cmd.Process.Signal(os.Interrupt)
-	}
-	select {
-	case <-exited:
-	case <-time.After(15 * time.Second):
-		_ = cmd.Process.Kill()
-		<-exited
-	}
-}
-
-// readClearance reabre o perfil escondido e lê o cf_clearance pelo próprio
-// navegador, junto com o User-Agent dele (sem o "Headless").
-func readClearance(bin, profileDir, host string) (Solved, error) {
-	l := launcher.New().Bin(bin).Headless(true).Leakless(false).UserDataDir(profileDir)
-	for _, f := range keyFlags() {
-		name, val, _ := strings.Cut(strings.TrimPrefix(f, "--"), "=")
-		if val == "" {
-			l = l.Set(flagName(name))
-		} else {
-			l = l.Set(flagName(name), val)
-		}
-	}
-	u, err := l.Launch()
-	if err != nil {
-		return Solved{}, fmt.Errorf("ler a verificação: %w", err)
-	}
-	b := rod.New().ControlURL(u)
-	if err := b.Connect(); err != nil {
-		l.Kill()
-		return Solved{}, fmt.Errorf("ler a verificação: %w", err)
-	}
-	defer func() {
-		_ = b.Close()
-		l.Kill()
-	}()
-	ver, err := proto.BrowserGetVersion{}.Call(b)
-	if err != nil {
-		return Solved{}, err
-	}
-	res, err := proto.StorageGetCookies{}.Call(b)
-	if err != nil {
-		return Solved{}, err
-	}
-	for _, c := range res.Cookies {
-		if c.Name == "cf_clearance" && c.Value != "" &&
-			strings.HasSuffix(strings.TrimPrefix(c.Domain, "."), host) {
-			ua := strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
-			return Solved{Clearance: c.Value, UserAgent: ua}, nil
-		}
-	}
-	return Solved{}, ErrNoClearance
 }

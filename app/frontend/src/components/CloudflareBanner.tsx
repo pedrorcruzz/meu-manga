@@ -1,284 +1,417 @@
-// Banner app-wide que aparece quando a sessão Cloudflare está inválida.
+// Banner app-wide que aparece quando a verificação do Cloudflare está pendente.
 // Renderizado acima do <main> em __root.tsx via SessionProvider.
+//
+// Caminho principal: "Passar a verificação" abre uma janela do navegador só
+// para o desafio; o app lê o cookie direto dessa janela. Funciona com qualquer
+// navegador, inclusive Edge/Chrome no Windows (cujo arquivo de cookies o app
+// não consegue ler). "Abrir no meu navegador" e "Colar cookie" ficam como
+// alternativas.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from "react";
 import {
-  AppWindow,
-  ArrowRight,
+  AlertCircle,
+  ArrowUpRight,
   Check,
   ChevronDown,
+  Info,
   Loader2,
-} from 'lucide-react'
-import { api } from '~/api/client'
-import { useSessionContext } from '~/context/session'
+  RotateCw,
+  ShieldCheck,
+  ShieldAlert,
+} from "lucide-react";
+import { api } from "~/api/client";
+import { useSessionContext } from "~/context/session";
+
+const SITE = "https://sakuramangas.org/";
+
+type Phase = "idle" | "window" | "finishing" | "browser" | "checking";
 
 export function CloudflareBanner() {
   const { session, valid, justBecameValid, loading, refresh } =
-    useSessionContext()
-  const reason = session?.reason
-  // Motivos em que dá pra ajudar com uma dica específica (o backend explica).
-  const showDetail = !!reason && reason !== 'no_cookie' && reason !== 'ok'
-  // Sem saída pelo navegador (Chrome/Edge no Windows): já abre o "colar cookie".
-  const [manualOpen, setManualOpen] = useState(false)
+    useSessionContext();
+  const reason = session?.reason;
+  // Edge/Chrome no Windows (cookie protegido) ou navegador travando o arquivo:
+  // ler do navegador não vai dar; a janela do app é o caminho.
+  const browserBlocked = reason === "app_bound" || reason === "locked";
+  const showDetail = !!reason && reason !== "no_cookie" && reason !== "ok";
+
+  const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => {
-    if (reason === 'app_bound' || reason === 'manual_bad') setManualOpen(true)
-  }, [reason])
+    if (reason === "manual_bad") setMoreOpen(true);
+  }, [reason]);
 
-  // true depois que o usuário clica para resolver no Navegador: mostramos um
-  // estado de "aguardando/verificando" e checamos com mais frequência, para
-  // ele não precisar ficar clicando em "Verificar de novo".
-  const [awaiting, setAwaiting] = useState(false)
+  // Janela de verificação do app
+  const [solving, setSolving] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Enquanto aguarda, reverifica a cada 4 s (além do polling normal e do foco).
+  // "Abrir no meu navegador": reverifica a cada 4 s até a sessão valer.
+  const [awaiting, setAwaiting] = useState(false);
   useEffect(() => {
-    if (!awaiting) return
-    const id = setInterval(refresh, 4000)
-    return () => clearInterval(id)
-  }, [awaiting, refresh])
-
-  // "Resolver numa janela do app": o backend abre o navegador numa janela
-  // normal; o usuário passa o desafio e clica em Pronto (ou fecha a janela).
-  // Funciona com qualquer navegador, inclusive Edge/Chrome no Windows, cujos
-  // cookies o app não consegue ler do disco.
-  const [solving, setSolving] = useState(false)
-  const [finishing, setFinishing] = useState(false)
-  const [solveError, setSolveError] = useState<string | null>(null)
+    if (!awaiting) return;
+    const id = setInterval(refresh, 4000);
+    return () => clearInterval(id);
+  }, [awaiting, refresh]);
+  useEffect(() => {
+    if (valid === true) setAwaiting(false);
+  }, [valid]);
 
   async function solveInWindow() {
-    setSolving(true)
-    setFinishing(false)
-    setSolveError(null)
+    setSolving(true);
+    setFinishing(false);
+    setAwaiting(false);
+    setError(null);
     try {
-      await api.solveSession()
+      await api.solveSession();
     } catch (e) {
-      setSolveError(e instanceof Error ? e.message : String(e))
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setSolving(false)
-      setFinishing(false)
-      refresh()
+      setSolving(false);
+      setFinishing(false);
+      refresh();
     }
   }
 
   async function finishSolve() {
-    setFinishing(true)
-    await api.solveSessionDone().catch(() => {})
+    setFinishing(true);
+    await api.solveSessionDone().catch(() => {});
   }
 
-  // Sessão voltou a valer: encerra o estado de espera.
-  useEffect(() => {
-    if (valid === true) setAwaiting(false)
-  }, [valid])
-
-  // Flash verde temporário quando a sessão volta a ser válida
   if (justBecameValid) {
     return (
-      <div className="border-b border-emerald-800 bg-emerald-950 px-4 py-2.5">
-        <div className="mx-auto flex max-w-5xl items-center gap-2 text-sm text-emerald-300">
-          <Check size={14} aria-hidden="true" />
-          <span>Sessão ok - tudo certo para baixar!</span>
+      <Shell tone="ok">
+        <IconTile tone="ok">
+          <Check size={18} aria-hidden="true" />
+        </IconTile>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-emerald-100">
+            Verificação concluída
+          </p>
+          <p className="text-xs text-emerald-200/70">
+            Tudo certo: pode buscar e baixar. Os downloads continuam sozinhos.
+          </p>
         </div>
-      </div>
-    )
+      </Shell>
+    );
   }
 
-  // Banner só aparece quando sabemos que é inválido (valid === false)
-  if (valid !== false) return null
+  if (valid !== false) return null;
+
+  const phase: Phase = finishing
+    ? "finishing"
+    : solving
+      ? "window"
+      : awaiting
+        ? "browser"
+        : loading
+          ? "checking"
+          : "idle";
+
+  const copy: Record<Phase, { title: string; text: ReactNode }> = {
+    idle: {
+      title: "Falta passar a verificação do site",
+      text: (
+        <>
+          O Sakura Mangás usa o Cloudflare para barrar robôs. Passe o desafio
+          uma vez e o app volta a buscar e baixar, de onde parou.
+        </>
+      ),
+    },
+    window: {
+      title: "Janela de verificação aberta",
+      text: null,
+    },
+    finishing: {
+      title: "Conferindo a verificação…",
+      text: "Lendo o resultado na janela e testando com o site.",
+    },
+    browser: {
+      title: "Esperando você passar no navegador…",
+      text: (
+        <>
+          Passe o desafio na aba que abriu. O app percebe sozinho em alguns
+          segundos{browserBlocked ? "" : ", não precisa clicar em nada"}.
+        </>
+      ),
+    },
+    checking: {
+      title: "Conferindo sua sessão…",
+      text: "Só um instante.",
+    },
+  };
+
+  const busy = phase === "window" || phase === "finishing";
 
   return (
-    <div className="border-b border-amber-800/60 bg-amber-950/40 px-4 py-3">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
-        <p className="flex flex-1 items-center gap-2 text-sm text-amber-200">
-          {solving ? (
-            <>
-              <Loader2
-                size={14}
-                className="shrink-0 animate-spin"
-                aria-hidden="true"
-              />
-              <span>
-                {finishing ? (
-                  <span className="font-semibold">Lendo a verificação…</span>
-                ) : (
-                  <>
-                    <span className="font-semibold">
-                      Abrimos uma janela do navegador.
-                    </span>{' '}
-                    Passe o desafio, espere o site abrir e clique em{' '}
-                    <span className="font-semibold">Pronto</span> (ou feche a
-                    janela).
-                  </>
-                )}
-              </span>
-            </>
-          ) : awaiting ? (
-            <>
-              <Loader2
-                size={14}
-                className="shrink-0 animate-spin"
-                aria-hidden="true"
-              />
-              <span>
-                <span className="font-semibold">
-                  Detectando sua verificação…
-                </span>{' '}
-                se você já resolveu no Navegador, é só aguardar alguns segundos.
-                Nosso sistema capta sozinho, não precisa clicar de novo.
-              </span>
-            </>
-          ) : loading ? (
-            <>
-              <Loader2
-                size={14}
-                className="shrink-0 animate-spin"
-                aria-hidden="true"
-              />
-              <span>
-                <span className="font-semibold">Verificando sua sessão…</span>{' '}
-                aguarde um instante.
-              </span>
-            </>
+    <Shell tone="warn">
+      <IconTile tone="warn">
+        {phase === "idle" ? (
+          <ShieldAlert size={18} aria-hidden="true" />
+        ) : (
+          <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+        )}
+      </IconTile>
+
+      <div className="min-w-0 flex-1 space-y-3">
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-amber-50">
+            {copy[phase].title}
+          </p>
+          {phase === "window" ? (
+            <ol className="grid gap-1.5 pt-1 text-xs text-amber-100/80 sm:grid-cols-3">
+              <Step n={1}>Passe o desafio na janela que abriu</Step>
+              <Step n={2}>Espere o Sakura Mangás carregar</Step>
+              <Step n={3}>
+                Clique em <strong className="text-amber-50">Pronto</strong> ou
+                feche a janela
+              </Step>
+            </ol>
           ) : (
-            <span>
-              <span className="font-semibold">
-                Verificação Cloudflare pendente
-              </span>{' '}
-              - resolva o desafio numa janela do app (firewall do site, não o
-              captcha do leitor). O download volta sozinho.
-            </span>
+            <p className="text-xs leading-relaxed text-amber-100/70">
+              {copy[phase].text}
+            </p>
           )}
-        </p>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          {solving ? (
-            <button
-              type="button"
-              onClick={() => void finishSolve()}
-              disabled={finishing}
-              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-4 py-1.5 text-sm font-semibold text-zinc-900 hover:bg-amber-400 active:bg-amber-600 disabled:opacity-60"
-            >
-              <Check size={14} aria-hidden="true" />
-              Pronto, já passei
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void solveInWindow()}
-              title="Abre uma janela do navegador só para o desafio. Funciona com qualquer navegador, inclusive Edge e Chrome no Windows."
-              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-4 py-1.5 text-sm font-semibold text-zinc-900 hover:bg-amber-400 active:bg-amber-600"
-            >
-              <AppWindow size={14} aria-hidden="true" />
-              Resolver numa janela do app
-            </button>
-          )}
-          <a
-            href="https://sakuramangas.org/"
-            target="_blank"
-            rel="noreferrer"
-            onClick={() => setAwaiting(true)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-700 px-3 py-1.5 text-sm text-amber-300 hover:bg-amber-900"
-          >
-            Usar meu navegador
-            <ArrowRight size={14} aria-hidden="true" />
-          </a>
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-md border border-amber-700 px-3 py-1.5 text-sm text-amber-300 hover:bg-amber-900 disabled:opacity-50"
-          >
-            {loading && (
-              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-            )}
-            {loading ? 'Verificando…' : 'Verificar de novo'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setManualOpen((o) => !o)}
-            aria-expanded={manualOpen}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-amber-400/80 hover:text-amber-300"
-          >
-            Colar cookie
-            <ChevronDown
-              size={13}
-              aria-hidden="true"
-              className={manualOpen ? 'rotate-180 transition' : 'transition'}
-            />
-          </button>
         </div>
-        {solveError && (
-          <p className="w-full text-xs text-red-300">{solveError}</p>
+
+        {/* No Windows com Edge/Chrome, ler do navegador não funciona */}
+        {browserBlocked && phase !== "window" && phase !== "finishing" && (
+          <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-100/90 ring-1 ring-amber-400/20">
+            <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              {session?.browser ? `O ${session.browser}` : "Seu navegador"} não
+              deixa outros programas lerem a verificação. Use{" "}
+              <strong className="text-amber-50">Passar a verificação</strong>:
+              ela abre uma janela própria e funciona sempre.
+            </span>
+          </p>
         )}
-        {showDetail && session && !solving && (
-          <p className="w-full text-xs text-amber-300/80">{session.detail}</p>
+
+        {error && (
+          <p className="flex items-start gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs leading-relaxed text-red-200 ring-1 ring-red-400/25">
+            <AlertCircle
+              size={14}
+              className="mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{error}</span>
+          </p>
         )}
-        {manualOpen && (
+
+        <div className="flex flex-wrap items-center gap-2">
+          {busy ? (
+            <PrimaryButton
+              onClick={() => void finishSolve()}
+              disabled={phase === "finishing"}
+            >
+              {phase === "finishing" ? (
+                <Loader2
+                  size={15}
+                  className="animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Check size={15} aria-hidden="true" />
+              )}
+              {phase === "finishing" ? "Conferindo…" : "Pronto, já passei"}
+            </PrimaryButton>
+          ) : (
+            <>
+              <PrimaryButton onClick={() => void solveInWindow()}>
+                <ShieldCheck size={15} aria-hidden="true" />
+                Passar a verificação
+              </PrimaryButton>
+              <a
+                href={SITE}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setAwaiting(true)}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-amber-100 ring-1 ring-amber-400/30 transition hover:bg-amber-400/10"
+              >
+                Abrir no meu navegador
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+              <button
+                type="button"
+                onClick={refresh}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-sm text-amber-200/80 transition hover:bg-amber-400/10 hover:text-amber-100 disabled:opacity-50"
+              >
+                <RotateCw
+                  size={14}
+                  className={loading ? "animate-spin" : ""}
+                  aria-hidden="true"
+                />
+                Verificar de novo
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoreOpen((o) => !o)}
+                aria-expanded={moreOpen}
+                className="ml-auto inline-flex items-center gap-1 rounded-full px-3 py-2 text-xs text-amber-200/60 transition hover:text-amber-100"
+              >
+                Colar cookie
+                <ChevronDown
+                  size={13}
+                  aria-hidden="true"
+                  className={moreOpen ? "rotate-180 transition" : "transition"}
+                />
+              </button>
+            </>
+          )}
+        </div>
+
+        {showDetail && session && !busy && !browserBlocked && (
+          <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-200/55">
+            <Info size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+            {session.detail}
+          </p>
+        )}
+
+        {moreOpen && !busy && (
           <ManualCookie manual={!!session?.manual} onDone={refresh} />
         )}
       </div>
+    </Shell>
+  );
+}
+
+type Tone = "warn" | "ok";
+
+/** Cartão arredondado e flutuante no topo da página. */
+function Shell({ tone, children }: { tone: Tone; children: ReactNode }) {
+  const look =
+    tone === "ok"
+      ? "from-emerald-500/15 via-neutral-900/90 to-neutral-900/90 ring-emerald-400/25"
+      : "from-amber-500/15 via-neutral-900/90 to-neutral-900/90 ring-amber-400/25";
+  return (
+    <div className="px-4 pb-1 pt-4" role="status" aria-live="polite">
+      <div
+        className={`mx-auto flex max-w-5xl items-start gap-3.5 rounded-2xl bg-gradient-to-br p-4 shadow-xl shadow-black/30 ring-1 backdrop-blur ${look}`}
+      >
+        {children}
+      </div>
     </div>
-  )
+  );
+}
+
+function IconTile({ tone, children }: { tone: Tone; children: ReactNode }) {
+  const look =
+    tone === "ok"
+      ? "bg-emerald-400/15 text-emerald-300 ring-emerald-400/30"
+      : "bg-amber-400/15 text-amber-300 ring-amber-400/30";
+  return (
+    <div
+      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ${look}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function PrimaryButton({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-900 shadow-md shadow-amber-500/20 transition hover:bg-amber-300 active:scale-[0.98] disabled:opacity-60"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Step({ n, children }: { n: number; children: ReactNode }) {
+  return (
+    <li className="flex items-center gap-2 rounded-xl bg-white/[0.04] px-2.5 py-2 ring-1 ring-white/5">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/20 font-mono text-[10px] font-semibold text-amber-200">
+        {n}
+      </span>
+      <span>{children}</span>
+    </li>
+  );
 }
 
 /**
- * Alternativa quando o app não consegue ler o cookie do navegador (ex.: Chrome
- * no Windows, que protege os cookies). O usuário copia o cf_clearance no DevTools
- * e cola aqui; o UA vai junto (o cookie só vale com o UA de quem resolveu).
+ * Último recurso: copiar o cf_clearance no DevTools e colar aqui. O UA vai
+ * junto (o cookie só vale com o UA de quem resolveu).
  */
 function ManualCookie({
   manual,
   onDone,
 }: {
-  manual: boolean
-  onDone: () => void
+  manual: boolean;
+  onDone: () => void;
 }) {
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function save() {
-    setBusy(true)
-    setError(null)
+    setBusy(true);
+    setError(null);
     try {
-      await api.setManualSession(value, navigator.userAgent)
-      setValue('')
-      onDone()
+      await api.setManualSession(value, navigator.userAgent);
+      setValue("");
+      onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false)
+      setBusy(false);
     }
   }
 
   async function clear() {
-    setBusy(true)
+    setBusy(true);
     try {
-      await api.clearManualSession()
-      onDone()
+      await api.clearManualSession();
+      onDone();
     } finally {
-      setBusy(false)
+      setBusy(false);
     }
   }
 
   return (
-    <div className="w-full rounded-md border border-amber-800/50 bg-amber-950/40 p-3 text-xs text-amber-200/90">
-      <ol className="mb-2 list-decimal space-y-0.5 pl-4">
-        <li>
-          Abra{' '}
-          <a
-            href="https://sakuramangas.org/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline"
-          >
-            sakuramangas.org
-          </a>{' '}
-          <strong>neste mesmo navegador</strong> e passe o desafio.
+    <div className="space-y-3 rounded-xl bg-black/20 p-3.5 text-xs text-amber-100/80 ring-1 ring-white/5">
+      <ol className="space-y-1.5">
+        <li className="flex gap-2">
+          <span className="font-mono text-amber-300/70">1.</span>
+          <span>
+            Abra{" "}
+            <a
+              href={SITE}
+              target="_blank"
+              rel="noreferrer"
+              className="underline decoration-amber-300/40 underline-offset-2 hover:text-amber-50"
+            >
+              sakuramangas.org
+            </a>{" "}
+            <strong className="text-amber-50">neste mesmo navegador</strong> e
+            passe o desafio.
+          </span>
         </li>
-        <li>
-          Aperte <kbd>F12</kbd> → aba <strong>Application</strong> (Aplicativo)
-          → <strong>Cookies</strong> → <code>https://sakuramangas.org</code>.
+        <li className="flex gap-2">
+          <span className="font-mono text-amber-300/70">2.</span>
+          <span>
+            Aperte <kbd className="rounded bg-white/10 px-1">F12</kbd> → aba{" "}
+            <strong className="text-amber-50">Application</strong> (Aplicativo)
+            → <strong className="text-amber-50">Cookies</strong> →{" "}
+            <code>https://sakuramangas.org</code>.
+          </span>
         </li>
-        <li>
-          Copie o valor de <code>cf_clearance</code> e cole aqui embaixo.
+        <li className="flex gap-2">
+          <span className="font-mono text-amber-300/70">3.</span>
+          <span>
+            Copie o valor de <code>cf_clearance</code> e cole aqui embaixo.
+          </span>
         </li>
       </ol>
       <div className="flex flex-wrap gap-2">
@@ -289,29 +422,31 @@ function ManualCookie({
           placeholder="valor do cf_clearance"
           spellCheck={false}
           autoComplete="off"
-          className="min-w-0 flex-1 rounded-md border border-amber-800 bg-neutral-950 px-2 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-amber-500 focus:outline-none"
+          className="min-w-0 flex-1 rounded-full bg-neutral-950/80 px-4 py-2 font-mono text-xs text-neutral-100 ring-1 ring-white/10 placeholder:text-neutral-600 focus:outline-none focus:ring-amber-400/50"
         />
         <button
           type="button"
-          onClick={save}
-          disabled={busy || value.trim() === ''}
-          className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 font-semibold text-zinc-900 hover:bg-amber-400 disabled:opacity-50"
+          onClick={() => void save()}
+          disabled={busy || value.trim() === ""}
+          className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-4 py-2 font-semibold text-zinc-900 transition hover:bg-amber-300 disabled:opacity-50"
         >
-          {busy && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+          {busy && (
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+          )}
           Usar este cookie
         </button>
         {manual && (
           <button
             type="button"
-            onClick={clear}
+            onClick={() => void clear()}
             disabled={busy}
-            className="rounded-md border border-amber-800 px-3 py-1.5 text-amber-300 hover:bg-amber-900 disabled:opacity-50"
+            className="rounded-full px-4 py-2 text-amber-200 ring-1 ring-amber-400/30 transition hover:bg-amber-400/10 disabled:opacity-50"
           >
             Remover cookie colado
           </button>
         )}
       </div>
-      {error && <p className="mt-2 text-red-300">{error}</p>}
+      {error && <p className="text-red-300">{error}</p>}
     </div>
-  )
+  );
 }

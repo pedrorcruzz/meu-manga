@@ -849,23 +849,24 @@ func sessionDetail(st session.Status, host string) string {
 	if st.Browser != "" && st.Browser != "manual" {
 		in = " (" + st.Browser + ")"
 	}
+	const tip = ` Clique em "Passar a verificação".`
 	switch st.Reason {
 	case cookies.ReasonOK:
 		return "sessão ok"
 	case cookies.ReasonExpired:
-		return "o cookie do Cloudflare venceu" + in + " — abra " + host + " de novo e passe o desafio"
+		return "A verificação do navegador" + in + " venceu." + tip
 	case cookies.ReasonAppBound:
-		return "o " + st.Browser + " no Windows protege os cookies (criptografia App-Bound) e outros programas não conseguem ler — clique em \"Resolver numa janela do app\""
+		return "O " + st.Browser + " no Windows não deixa outros programas lerem a verificação." + tip
 	case cookies.ReasonLocked:
-		return "o " + st.Browser + " está aberto e travando o arquivo de cookies — clique em \"Resolver numa janela do app\" ou feche o navegador por completo (inclusive da bandeja)"
+		return "O " + st.Browser + " está aberto e segurando o arquivo da verificação." + tip
 	case cookies.ReasonNoKey, cookies.ReasonDecrypt:
-		return "não consegui ler os cookies do " + st.Browser + " — tente outro navegador ou cole o cookie manualmente"
+		return "Não consegui ler a verificação do " + st.Browser + "." + tip
 	case cookies.ReasonRejected:
-		return "achei o cookie" + in + ", mas o site recusou — passe o desafio de novo em " + host + " ou cole o cookie manualmente"
+		return "Achei uma verificação no navegador" + in + ", mas o site não aceitou mais." + tip
 	case cookies.ReasonManualBad:
-		return "o cookie colado não vale mais — cole um novo ou remova para voltar a ler do navegador"
+		return "O cookie colado não vale mais. Cole um novo ou remova para voltar ao normal."
 	}
-	return "abra " + host + " no seu navegador e passe o desafio uma vez"
+	return "Passe o desafio de " + host + " uma vez para continuar."
 }
 
 func (s *Server) reportUA(w http.ResponseWriter, r *http.Request) {
