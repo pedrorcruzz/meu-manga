@@ -342,6 +342,26 @@ func Running(cfg config.Config) string {
 	return ""
 }
 
+// StopRunning encerra o Meu Mangá aberto (com esta config), pelo mesmo
+// "Encerrar" da interface, e espera ele sair (até wait). Devolve true se havia
+// um rodando e ele saiu.
+func StopRunning(cfg config.Config, wait time.Duration) bool {
+	url := Running(cfg)
+	if url == "" {
+		return false
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	if resp, err := client.Post(url+"/api/quit", "application/json", nil); err == nil {
+		resp.Body.Close()
+	}
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+		if !isMeuManga(client, url) {
+			return true
+		}
+	}
+	return false
+}
+
 func isMeuManga(client *http.Client, base string) bool {
 	resp, err := client.Get(base + "/api/ping")
 	if err != nil {

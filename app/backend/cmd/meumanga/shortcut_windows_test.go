@@ -63,3 +63,13 @@ func TestWriteShortcut(t *testing.T) {
 		t.Fatal("recriou um atalho que o usuário apagou")
 	}
 }
+
+func TestInstalled(t *testing.T) {
+	dir := `C:\Users\a\AppData\Local\MeuManga`
+	if !installed(`c:\users\a\appdata\local\meumanga\MeuManga.exe`, dir) {
+		t.Fatal("instalado não reconhecido")
+	}
+	if installed(`C:\Users\a\Downloads\MeuManga-0.2.7-windows-x64.exe`, dir) {
+		t.Fatal("portátil tomado como instalado")
+	}
+}

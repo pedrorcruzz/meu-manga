@@ -14,18 +14,41 @@ import (
 	"unicode/utf16"
 )
 
-// shortcutMarker guarda (em DataDir) o caminho do .exe para o qual o atalho
-// da Área de Trabalho aponta. Existe = o atalho já foi criado uma vez.
+// shortcutMarker guarda (na pasta do app) o caminho do .exe para o qual o
+// atalho da Área de Trabalho aponta. Existe = o atalho já foi criado uma vez.
 const shortcutMarker = "atalho-area-de-trabalho.txt"
 
-// ensureDesktopShortcut cria o atalho "Meu Mangá" na Área de Trabalho na
-// primeira vez que o app abre. Depois disso:
-//   - se o usuário apagou o atalho, NÃO recriamos (respeita a escolha);
-//   - se o .exe mudou de lugar ou de nome (versão nova baixada), atualizamos
-//     o atalho existente para apontar para o .exe atual.
-func ensureDesktopShortcut(dataDir string) {
-	exe, err := appExe()
+// installedName é o programa que o instalador põe na pasta do app
+// (%LOCALAPPDATA%\MeuManga), junto com o banco e o log.
+const installedName = "MeuManga.exe"
+
+// hasShortcutMenu: no Windows a bandeja oferece "Criar atalho na Área de Trabalho".
+const hasShortcutMenu = true
+
+func runningExe() (string, error) {
+	exe, err := os.Executable()
 	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	return exe, nil
+}
+
+// installed diz se o app rodando é o do instalador (na pasta do app).
+func installed(exe, dataDir string) bool {
+	return strings.EqualFold(filepath.Clean(exe), filepath.Clean(filepath.Join(dataDir, installedName)))
+}
+
+// ensureDesktopShortcut cuida do atalho da versão portátil (o .exe solto):
+// cria "Meu Mangá" na Área de Trabalho na primeira vez que abre; se o usuário
+// apagou, NÃO recria sozinho (a bandeja tem "Criar atalho na Área de
+// Trabalho"); se o .exe mudou de lugar/versão, atualiza o atalho existente.
+// Instalado pelo assistente, quem decide o atalho é o instalador.
+func ensureDesktopShortcut(dataDir string) {
+	exe, err := runningExe()
+	if err != nil || installed(exe, dataDir) {
 		return
 	}
 	marker := filepath.Join(dataDir, shortcutMarker)
@@ -41,13 +64,11 @@ func ensureDesktopShortcut(dataDir string) {
 	_ = os.WriteFile(marker, []byte(exe), 0o644)
 }
 
-// hasShortcutMenu: no Windows a bandeja oferece "Criar atalho na Área de Trabalho".
-const hasShortcutMenu = true
-
 // createDesktopShortcut é o item da bandeja: cria (ou sobrescreve, nunca
-// duplica) o atalho na Área de Trabalho apontando para o .exe atual.
+// duplica, o mesmo nome que o instalador usa) o atalho na Área de Trabalho
+// apontando para o programa aberto.
 func createDesktopShortcut(dataDir string) error {
-	exe, err := appExe()
+	exe, err := runningExe()
 	if err != nil {
 		return err
 	}
@@ -58,26 +79,16 @@ func createDesktopShortcut(dataDir string) error {
 	return nil
 }
 
-func appExe() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = r
-	}
-	return exe, nil
-}
-
-// revealApp abre o Explorer na pasta do app, com o .exe selecionado.
-func revealApp() error {
-	exe, err := appExe()
-	if err != nil {
-		return err
+// revealApp abre a pasta do app no Explorer (programa, banco e log), com o
+// programa selecionado quando instalado.
+func revealApp(dataDir string) error {
+	target := filepath.Join(dataDir, installedName)
+	if _, err := os.Stat(target); err != nil {
+		return exec.Command("explorer", dataDir).Start()
 	}
 	// linha de comando crua: o Explorer exige /select,"caminho" grudado
 	cmd := exec.Command("explorer")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer /select,"` + exe + `"`}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer /select,"` + target + `"`}
 	return cmd.Start()
 }
 

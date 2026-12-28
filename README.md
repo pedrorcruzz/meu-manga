@@ -64,8 +64,8 @@ e fica no ícone da bandeja até você sair.
   pode **reverter** quando quiser.
 - **Biblioteca "Meus Mangás"** e **histórico de downloads** com re-download por
   capítulo.
-- **App de verdade**: `.exe` no Windows, `.app` no macOS e AppImage no Linux, com
-  ícone na bandeja para abrir e sair.
+- **App de verdade**: instalador com assistente no Windows, `.app` no macOS e
+  AppImage no Linux, com ícone na bandeja para abrir e sair.
 
 ### 1. Download (recomendado)
 
@@ -75,7 +75,7 @@ Não precisa instalar Go, Node nem nada: é um programa só.
 
 | Sistema | Arquivo | Como abrir |
 |---|---|---|
-| **Windows** | `MeuManga-…-windows-x64.exe` (ou o `.zip`) | Dois cliques no `.exe` |
+| **Windows** | `MeuManga-…-windows-x64-setup.exe` | Dois cliques e siga o assistente |
 | **macOS** (Apple Silicon e Intel) | `MeuManga-…-macos.dmg` | Abra o `.dmg` e arraste o **Meu Mangá** para **Aplicativos** |
 | **Linux** | `MeuManga-…-linux-x86_64.AppImage` | Dê permissão de execução e dois cliques (ou use o `.tar.gz`) |
 
@@ -97,9 +97,40 @@ O ícone tem uma **bolinha de status**, e o menu mostra o mesmo estado em texto:
 | 🟡 amarela | verificação do Cloudflare pendente: abra o app e resolva |
 | 🔴 vermelha | o site bloqueou o acesso por um tempo (o download espera e continua sozinho) |
 
-No **Windows**, na primeira vez que abre, o app cria o atalho **Meu Mangá** na Área
-de Trabalho. Se você apagar, ele não volta; se baixar uma versão nova, o atalho
-passa a abrir ela.
+No menu da bandeja também ficam:
+
+- **Abrir pasta do app**: abre a pasta do Meu Mangá (veja abaixo).
+- **Criar atalho na Área de Trabalho** (Windows): recria o atalho se você apagou.
+  Se ele já existe, é substituído, nunca fica duplicado.
+
+#### Instalador do Windows
+
+O assistente instala **sem pedir administrador**, na sua pasta de usuário. Ele
+mostra a licença, pergunta se você quer o atalho na Área de Trabalho (o do Menu
+Iniciar sempre é criado) e, no fim, abre o app. Depois disso:
+
+- **Atualizar:** baixe e rode o instalador da versão nova. Se o app estiver aberto,
+  ele fecha sozinho. Histórico, configurações e sessão continuam.
+- **Desinstalar:** em **Configurações → Aplicativos → Meu Mangá**. Ele pergunta se
+  apaga também o histórico e as configurações. **Os mangás baixados nunca são
+  apagados.**
+- **Sem instalar:** use o `MeuManga-…-windows-x64-portatil.zip`. O `.exe` roda de
+  onde você colocar e, na primeira vez, cria o atalho na Área de Trabalho.
+
+#### Pasta do app
+
+O banco (histórico e configurações, em SQLite), o log e a sessão ficam no lugar
+padrão de cada sistema. No Windows, o programa instalado também fica nela:
+
+| Sistema | Pasta |
+|---|---|
+| **Windows** | `%LOCALAPPDATA%\MeuManga` (`C:\Users\você\AppData\Local\MeuManga`) |
+| **macOS** | `~/Library/Application Support/MeuManga` |
+| **Linux** | `~/.local/share/meumanga` (ou `$XDG_DATA_HOME/meumanga`) |
+
+Quem usava uma versão até a 0.2.6 (dados em `~/.meumanga`) tem tudo movido para a
+pasta nova automaticamente na primeira vez que abre. Os mangás baixados continuam
+em **Downloads** (ou na pasta que você escolher).
 
 Se abrir o programa de novo com ele já rodando, ele só abre o navegador.
 

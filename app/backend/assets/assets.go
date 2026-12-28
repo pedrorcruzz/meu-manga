@@ -13,3 +13,8 @@ var TrayPNG []byte
 //
 //go:embed icon.ico
 var IconICO []byte
+
+// IconPNG é o ícone em alta resolução (512 px): base das imagens do instalador.
+//
+//go:embed icon.png
+var IconPNG []byte

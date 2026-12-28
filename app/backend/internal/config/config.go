@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -34,7 +35,7 @@ func Load() Config {
 		Headless:         env("MM_HEADLESS", "true") != "false",
 		UserAgent:        os.Getenv("MM_USER_AGENT"),
 		MaxWorkers:       2,
-		DataDir:          env("MM_DATA_DIR", filepath.Join(home, ".meumanga")),
+		DataDir:          env("MM_DATA_DIR", DefaultDataDir(runtime.GOOS, home, os.Getenv)),
 		ChapterDelay:     time.Duration(envInt("MM_CHAPTER_DELAY_MS", 8000)) * time.Millisecond,
 		BatchSize:        envInt("MM_BATCH_SIZE", 5),
 		BatchPause:       time.Duration(envInt("MM_BATCH_PAUSE_MS", 90000)) * time.Millisecond,
@@ -42,6 +43,30 @@ func Load() Config {
 	}
 	return c
 }
+
+// DefaultDataDir é a pasta do app no lugar padrão de cada sistema (banco
+// SQLite, log, perfil da verificação e, no Windows, o próprio programa):
+//   - Windows: %LOCALAPPDATA%\MeuManga
+//   - macOS:   ~/Library/Application Support/MeuManga
+//   - Linux:   $XDG_DATA_HOME/meumanga (padrão ~/.local/share/meumanga)
+func DefaultDataDir(goos, home string, getenv func(string) string) string {
+	switch goos {
+	case "windows":
+		if d := getenv("LOCALAPPDATA"); d != "" {
+			return filepath.Join(d, "MeuManga")
+		}
+		return filepath.Join(home, "AppData", "Local", "MeuManga")
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "MeuManga")
+	}
+	if d := getenv("XDG_DATA_HOME"); d != "" {
+		return filepath.Join(d, "meumanga")
+	}
+	return filepath.Join(home, ".local", "share", "meumanga")
+}
+
+// LegacyDataDir é onde as versões até a 0.2.6 guardavam os dados.
+func LegacyDataDir(home string) string { return filepath.Join(home, ".meumanga") }
 
 // envInt lê um inteiro de uma variável de ambiente, com fallback.
 func envInt(key string, def int) int {

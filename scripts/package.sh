@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Empacota o Meu Mangá para o sistema atual, em dist/:
-#   Windows → MeuManga-<versão>-windows-x64.exe   (com ícone, sem console) + o mesmo num .zip
+#   Windows → MeuManga-<versão>-windows-x64-setup.exe (instalador com assistente, Inno Setup)
+#             + MeuManga-<versão>-windows-x64-portatil.zip (o .exe solto, sem instalar)
 #   macOS   → MeuManga-<versão>-macos.dmg         (Meu Mangá.app universal arm64+intel)
 #   Linux   → MeuManga-<versão>-linux-x86_64.AppImage + .tar.gz do binário
 #
@@ -45,12 +46,33 @@ package_windows() {
 	(cd "$BACKEND" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 		go build -trimpath -ldflags "$LDFLAGS -H windowsgui" -o "$WORK/MeuManga.exe" ./cmd/meumanga)
 	rm -f "$BACKEND"/cmd/meumanga/*.syso
-	local exe="$OUT/MeuManga-$VERSION-windows-x64.exe"
-	cp "$WORK/MeuManga.exe" "$exe"
-	echo "✓ $exe"
 
-	# o mesmo .exe num .zip (alguns navegadores/antivírus barram .exe solto)
-	local zip="$OUT/MeuManga-$VERSION-windows-x64.zip"
+	echo "→ Windows: imagens do assistente…"
+	(cd "$BACKEND" && go run ./cmd/wizardart "$WORK/wizard")
+
+	echo "→ Windows: compilando o instalador (Inno Setup)…"
+	local iscc="${ISCC:-}"
+	if [ -z "$iscc" ]; then
+		for c in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe"; do
+			[ -x "$c" ] && iscc="$c" && break
+		done
+	fi
+	if [ -z "$iscc" ] && command -v iscc >/dev/null 2>&1; then iscc=iscc; fi
+	if [ -z "$iscc" ]; then
+		echo "→ Windows: instalando o Inno Setup…"
+		choco install innosetup -y --no-progress >/dev/null
+		iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+	fi
+	# MSYS2_ARG_CONV_EXCL: o Git Bash não pode transformar /D… e /O… em caminhos
+	MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q "/DAppVersion=$VERSION" "/DAppNumVersion=${VERSION%%-*}" "/DRootDir=$(cygpath -w "$ROOT")" \
+		"/DBinaryPath=$(cygpath -w "$WORK/MeuManga.exe")" "/DArtDir=$(cygpath -w "$WORK/wizard")" \
+		"/O$(cygpath -w "$OUT")" "$(cygpath -w "$ROOT/installer/windows/setup.iss")"
+	local setup="$OUT/MeuManga-$VERSION-windows-x64-setup.exe"
+	[ -f "$setup" ] || { echo "✗ instalador não gerado" >&2; exit 1; }
+	echo "✓ $setup"
+
+	# versão portátil: o mesmo .exe num .zip, para quem não quer instalar
+	local zip="$OUT/MeuManga-$VERSION-windows-x64-portatil.zip"
 	rm -f "$zip"
 	if command -v zip >/dev/null 2>&1; then
 		(cd "$WORK" && zip -q "$zip" MeuManga.exe)

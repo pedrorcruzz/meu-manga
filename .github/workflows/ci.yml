@@ -110,6 +110,48 @@ jobs:
           mv app/backend/internal/infra/webui/dist/_shell.html app/backend/internal/infra/webui/dist/index.html
           VERSION="0.0.0-ci" bash scripts/package.sh
           ls -la dist
+
+      # O instalador de verdade, como o usuário usa: instala (sem admin), abre
+      # o app, reinstala com ele aberto (atualização), desinstala.
+      - name: Instalador do Windows (instalar, atualizar, desinstalar)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem dist/*-setup.exe).FullName
+          $dir = Join-Path $env:LOCALAPPDATA 'MeuManga'
+          $exe = Join-Path $dir 'MeuManga.exe'
+          $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Meu Mangá.lnk'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Meu Mangá.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C57B6917-4309-4B9A-906A-B22B90284916}_is1'
+          function Install { Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon','/LOG=setup.log' -Wait }
+          function Up { try { (Invoke-RestMethod http://127.0.0.1:8080/api/ping -TimeoutSec 2).app -eq 'meu-manga' } catch { $false } }
+          function WaitUp($want) { for ($i = 0; $i -lt 40; $i++) { if ((Up) -eq $want) { return }; Start-Sleep -Milliseconds 500 }; throw "app up=$want não aconteceu" }
+          function Check($cond, $msg) { if (-not $cond) { Get-Content setup.log -ErrorAction SilentlyContinue | Select-Object -Last 30; throw $msg }; Write-Host "✓ $msg" }
+
+          Install
+          Check (Test-Path $exe) "programa em $exe"
+          Check (Test-Path $desk) 'atalho na Área de Trabalho'
+          Check (Test-Path $menu) 'atalho no Menu Iniciar'
+          Check (Test-Path $key) 'registrado em Aplicativos instalados'
+          Check ((Get-ItemProperty $key).DisplayName -eq 'Meu Mangá') 'nome em Aplicativos instalados'
+
+          Start-Process $exe -ArgumentList '--no-tray','--no-browser'
+          WaitUp $true
+          Check (Test-Path (Join-Path $dir 'meumanga.db')) 'banco SQLite na pasta do app'
+
+          Install   # atualização com o app aberto: o instalador fecha sozinho
+          Check (-not (Up)) 'app aberto foi fechado pela atualização'
+          Check (Test-Path $exe) 'programa continua instalado'
+
+          Start-Process $exe -ArgumentList '--no-tray','--no-browser'
+          WaitUp $true
+          Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep 2
+          Check (-not (Up)) 'desinstalar fecha o app'
+          Check (-not (Test-Path $exe)) 'programa removido'
+          Check (-not (Test-Path $desk)) 'atalho removido'
+          Check (-not (Test-Path $key)) 'saiu de Aplicativos instalados'
       - uses: actions/upload-artifact@v7
         with:
           name: ensaio-${{ matrix.os }}
