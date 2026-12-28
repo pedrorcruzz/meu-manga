@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"runtime"
 	"time"
 
@@ -27,6 +28,13 @@ func runTray(a *app.App, shutdown func()) {
 		status.Disable()
 		systray.AddSeparator()
 		open := systray.AddMenuItem("Abrir Meu Mangá", "Abre o app no navegador")
+		systray.AddSeparator()
+		// atalho (Windows): recria se o usuário apagou; se já existe, sobrescreve
+		shortcut := &systray.MenuItem{ClickedCh: make(chan struct{})}
+		if hasShortcutMenu {
+			shortcut = systray.AddMenuItem(shortcutTitle, "Cria (ou refaz) o atalho do Meu Mangá na Área de Trabalho")
+		}
+		folder := systray.AddMenuItem("Abrir pasta do app", "Mostra onde o Meu Mangá está instalado")
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("Sair", "Encerra o Meu Mangá")
 
@@ -66,6 +74,19 @@ func runTray(a *app.App, shutdown func()) {
 				select {
 				case <-open.ClickedCh:
 					_ = opener.Open(a.URL)
+				case <-shortcut.ClickedCh:
+					go func() {
+						if err := createDesktopShortcut(a.DataDir()); err != nil {
+							log.Printf("atalho: %v", err)
+							flash(shortcut, "Não deu para criar o atalho")
+							return
+						}
+						flash(shortcut, "Atalho criado ✓")
+					}()
+				case <-folder.ClickedCh:
+					if err := revealApp(); err != nil {
+						log.Printf("pasta do app: %v", err)
+					}
 				case <-quit.ClickedCh:
 					a.RequestQuit()
 				case <-a.QuitRequested():
@@ -78,6 +99,15 @@ func runTray(a *app.App, shutdown func()) {
 		}()
 	}
 	systray.Run(onReady, shutdown)
+}
+
+const shortcutTitle = "Criar atalho na Área de Trabalho"
+
+// flash mostra um retorno rápido no próprio item do menu e volta ao título.
+func flash(item *systray.MenuItem, text string) {
+	item.SetTitle(text)
+	time.Sleep(3 * time.Second)
+	item.SetTitle(shortcutTitle)
 }
 
 // statusIcons pré-desenha o ícone com a bolinha de cada estado (PNG no
