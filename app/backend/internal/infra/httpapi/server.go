@@ -22,6 +22,11 @@ import (
 // Deps holds everything the HTTP layer serves.
 type Deps struct {
 	Library *usecase.Library
+	// Solve abre a janela de verificação do Cloudflare e salva a sessão
+	// captada. nil = recurso indisponível.
+	Solve func(ctx context.Context) error
+	// SolveFinish é o "Pronto, já passei": fecha a janela e lê o cookie.
+	SolveFinish func()
 	// Connectors liga/desliga as fontes (tela de Configurações). nil = sem tela.
 	Connectors *usecase.Connectors
 	Downloads  *usecase.Downloader
@@ -159,6 +164,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/session/ua", s.reportUA)
 	s.mux.HandleFunc("POST /api/session/manual", s.setManualSession)
 	s.mux.HandleFunc("DELETE /api/session/manual", s.clearManualSession)
+	s.mux.HandleFunc("POST /api/session/solve", s.solveSession)
+	s.mux.HandleFunc("POST /api/session/solve/done", s.solveSessionDone)
 	if s.deps.UI != nil {
 		s.mux.Handle("/", s.deps.UI)
 	}
@@ -848,9 +855,9 @@ func sessionDetail(st session.Status, host string) string {
 	case cookies.ReasonExpired:
 		return "o cookie do Cloudflare venceu" + in + " — abra " + host + " de novo e passe o desafio"
 	case cookies.ReasonAppBound:
-		return "o " + st.Browser + " no Windows protege os cookies (criptografia App-Bound) e outros programas não conseguem ler — use Brave, Opera ou Vivaldi, ou cole o cookie manualmente"
+		return "o " + st.Browser + " no Windows protege os cookies (criptografia App-Bound) e outros programas não conseguem ler — clique em \"Resolver numa janela do app\""
 	case cookies.ReasonLocked:
-		return "o " + st.Browser + " está aberto e travando o arquivo de cookies — feche o navegador por completo (inclusive da bandeja)"
+		return "o " + st.Browser + " está aberto e travando o arquivo de cookies — clique em \"Resolver numa janela do app\" ou feche o navegador por completo (inclusive da bandeja)"
 	case cookies.ReasonNoKey, cookies.ReasonDecrypt:
 		return "não consegui ler os cookies do " + st.Browser + " — tente outro navegador ou cole o cookie manualmente"
 	case cookies.ReasonRejected:
@@ -887,6 +894,27 @@ func (s *Server) setManualSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.health(w, r)
+}
+
+// solveSession abre a janela de verificação e só responde quando o desafio
+// for passado (ou a janela fechada / o prazo acabar). Devolve o /health novo.
+func (s *Server) solveSession(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Solve == nil {
+		writeError(w, http.StatusNotFound, "verificação pelo app indisponível")
+		return
+	}
+	if err := s.deps.Solve(r.Context()); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	s.health(w, r)
+}
+
+func (s *Server) solveSessionDone(w http.ResponseWriter, r *http.Request) {
+	if s.deps.SolveFinish != nil {
+		s.deps.SolveFinish()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) clearManualSession(w http.ResponseWriter, r *http.Request) {

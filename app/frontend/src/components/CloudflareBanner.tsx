@@ -2,7 +2,13 @@
 // Renderizado acima do <main> em __root.tsx via SessionProvider.
 
 import { useEffect, useState } from 'react'
-import { ArrowRight, Check, ChevronDown, Loader2 } from 'lucide-react'
+import {
+  AppWindow,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Loader2,
+} from 'lucide-react'
 import { api } from '~/api/client'
 import { useSessionContext } from '~/context/session'
 
@@ -30,6 +36,34 @@ export function CloudflareBanner() {
     return () => clearInterval(id)
   }, [awaiting, refresh])
 
+  // "Resolver numa janela do app": o backend abre o navegador numa janela
+  // normal; o usuário passa o desafio e clica em Pronto (ou fecha a janela).
+  // Funciona com qualquer navegador, inclusive Edge/Chrome no Windows, cujos
+  // cookies o app não consegue ler do disco.
+  const [solving, setSolving] = useState(false)
+  const [finishing, setFinishing] = useState(false)
+  const [solveError, setSolveError] = useState<string | null>(null)
+
+  async function solveInWindow() {
+    setSolving(true)
+    setFinishing(false)
+    setSolveError(null)
+    try {
+      await api.solveSession()
+    } catch (e) {
+      setSolveError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSolving(false)
+      setFinishing(false)
+      refresh()
+    }
+  }
+
+  async function finishSolve() {
+    setFinishing(true)
+    await api.solveSessionDone().catch(() => {})
+  }
+
   // Sessão voltou a valer: encerra o estado de espera.
   useEffect(() => {
     if (valid === true) setAwaiting(false)
@@ -54,7 +88,29 @@ export function CloudflareBanner() {
     <div className="border-b border-amber-800/60 bg-amber-950/40 px-4 py-3">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
         <p className="flex flex-1 items-center gap-2 text-sm text-amber-200">
-          {awaiting ? (
+          {solving ? (
+            <>
+              <Loader2
+                size={14}
+                className="shrink-0 animate-spin"
+                aria-hidden="true"
+              />
+              <span>
+                {finishing ? (
+                  <span className="font-semibold">Lendo a verificação…</span>
+                ) : (
+                  <>
+                    <span className="font-semibold">
+                      Abrimos uma janela do navegador.
+                    </span>{' '}
+                    Passe o desafio, espere o site abrir e clique em{' '}
+                    <span className="font-semibold">Pronto</span> (ou feche a
+                    janela).
+                  </>
+                )}
+              </span>
+            </>
+          ) : awaiting ? (
             <>
               <Loader2
                 size={14}
@@ -86,20 +142,41 @@ export function CloudflareBanner() {
               <span className="font-semibold">
                 Verificação Cloudflare pendente
               </span>{' '}
-              - resolva o desafio no Navegador (firewall do site, não o captcha
-              do leitor). O download volta sozinho.
+              - resolva o desafio numa janela do app (firewall do site, não o
+              captcha do leitor). O download volta sozinho.
             </span>
           )}
         </p>
         <div className="flex shrink-0 flex-wrap gap-2">
+          {solving ? (
+            <button
+              type="button"
+              onClick={() => void finishSolve()}
+              disabled={finishing}
+              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-4 py-1.5 text-sm font-semibold text-zinc-900 hover:bg-amber-400 active:bg-amber-600 disabled:opacity-60"
+            >
+              <Check size={14} aria-hidden="true" />
+              Pronto, já passei
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void solveInWindow()}
+              title="Abre uma janela do navegador só para o desafio. Funciona com qualquer navegador, inclusive Edge e Chrome no Windows."
+              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-4 py-1.5 text-sm font-semibold text-zinc-900 hover:bg-amber-400 active:bg-amber-600"
+            >
+              <AppWindow size={14} aria-hidden="true" />
+              Resolver numa janela do app
+            </button>
+          )}
           <a
             href="https://sakuramangas.org/"
             target="_blank"
             rel="noreferrer"
             onClick={() => setAwaiting(true)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-amber-500 px-4 py-1.5 text-sm font-semibold text-zinc-900 hover:bg-amber-400 active:bg-amber-600"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-700 px-3 py-1.5 text-sm text-amber-300 hover:bg-amber-900"
           >
-            Resolva o Cloudflare do Navegador
+            Usar meu navegador
             <ArrowRight size={14} aria-hidden="true" />
           </a>
           <button
@@ -127,7 +204,10 @@ export function CloudflareBanner() {
             />
           </button>
         </div>
-        {showDetail && session && (
+        {solveError && (
+          <p className="w-full text-xs text-red-300">{solveError}</p>
+        )}
+        {showDetail && session && !solving && (
           <p className="w-full text-xs text-amber-300/80">{session.detail}</p>
         )}
         {manualOpen && (
