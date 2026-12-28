@@ -50,6 +50,7 @@ import { VolumeEditor } from '~/components/VolumeEditor'
 import { useSessionContext } from '~/context/session'
 import { useAsync } from '~/hooks/useAsync'
 import { useIncremental } from '~/hooks/useIncremental'
+import { pacingNotice } from '~/lib/pacing'
 import {
   takePendingDownload,
   type PendingDownload,
@@ -630,6 +631,12 @@ function PendingVolumesPanel({
     return c
   }, [pending.volumes, statuses])
 
+  // Capítulos que "Baixar todos" vai enfileirar (volumes ainda não baixados),
+  // para o aviso de tempo estimado.
+  const pendingChapterCount = pending.volumes
+    .filter((v) => statusOf(v) !== 'done')
+    .reduce((s, v) => s + v.chapters.length, 0)
+
   // Ordenação dos volumes (padrão: mais antigos primeiro).
   const [sort, setSort] = useState<'recent' | 'old'>('old')
 
@@ -764,7 +771,9 @@ function PendingVolumesPanel({
             <span className="font-semibold text-emerald-200">Recomendado:</span>{' '}
             um volume por vez, com{' '}
             <span className="font-semibold text-emerald-100">15–20 min</span> de
-            intervalo — evita bloqueio por “atividade incomum”.
+            intervalo — evita bloqueio por “atividade incomum”. Mesmo clicando
+            em vários, o app baixa 1 capítulo por vez, com intervalo e pausa a
+            cada lote.
           </span>
         </p>
       ) : (
@@ -780,11 +789,10 @@ function PendingVolumesPanel({
               <span className="font-semibold text-amber-100">
                 todos os {pending.volumes.length} volumes
               </span>{' '}
-              de uma vez. Baixamos um capítulo por vez com pausas, mas em
-              coleções grandes o site pode disparar o bloqueio por “atividade
-              incomum”. Se acontecer, o download{' '}
+              de uma vez. Vai demorar: {pacingNotice(pendingChapterCount)} Se
+              mesmo assim o site bloquear, o download{' '}
               <span className="font-semibold text-amber-100">não para</span>:
-              aguarda a liberação e continua sozinho — só demora mais.
+              aguarda a liberação e continua sozinho.
             </span>
           </p>
           <button
@@ -1763,6 +1771,32 @@ function taskRange(tasks: ChapterTask[]): string {
   return first === last ? `Cap. ${first}` : `Cap. ${first} - ${last}`
 }
 
+/**
+ * Contagem regressiva da pausa anti-bloqueio (intervalo entre capítulos ou
+ * pausa entre lotes). Some sozinha quando o próximo capítulo começa.
+ */
+function PauseBadge({ until, reason }: { until: string; reason: string }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const left = Math.max(0, Math.ceil((new Date(until).getTime() - now) / 1000))
+  const mm = Math.floor(left / 60)
+  const ss = String(left % 60).padStart(2, '0')
+  const batch = reason.includes('lote')
+  return (
+    <span
+      title={reason}
+      className="flex items-center gap-1 rounded border border-sky-900/60 bg-sky-950/40 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
+    >
+      <Turtle size={9} aria-hidden="true" />
+      {batch ? 'pausa entre lotes' : 'intervalo'} · próximo em{' '}
+      {mm > 0 ? `${String(mm)}:${ss}` : `${String(left)}s`}
+    </span>
+  )
+}
+
 function JobCard({
   job,
   jobProgress,
@@ -1934,6 +1968,12 @@ function JobCard({
             <span className="font-mono text-[11px] text-neutral-500">
               {job.completedChapters}/{job.totalChapters} cap.
             </span>
+            {!waiting && active && job.pausedUntil && (
+              <PauseBadge
+                until={job.pausedUntil}
+                reason={job.pauseReason ?? ''}
+              />
+            )}
             {waiting && (
               <span className="flex items-center gap-1 rounded border border-rose-900/60 bg-rose-950/40 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
                 <Hourglass size={9} aria-hidden="true" />

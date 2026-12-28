@@ -120,6 +120,10 @@ export interface JobSummary {
   completedChapters: number
   /** Data de criação em ISO-8601 (histórico). */
   createdAt?: string
+  /** Pausa anti-bloqueio em curso (ISO-8601): fim do intervalo/lote. */
+  pausedUntil?: string
+  /** Motivo da pausa (intervalo entre capítulos ou entre lotes). */
+  pauseReason?: string
 }
 
 export interface ChapterTask {
@@ -224,6 +228,7 @@ export type DownloadEventType =
   | 'chapter_done'
   | 'job_done'
   | 'error'
+  | 'pause'
 
 export interface DownloadEvent {
   type: DownloadEventType

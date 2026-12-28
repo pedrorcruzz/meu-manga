@@ -59,6 +59,16 @@ type Downloader struct {
 	// rajada de requests que dispara o bloqueio por "atividade incomum".
 	slot chan struct{}
 
+	// Ritmo GLOBAL (anti-bloqueio). Só quem segura o slot mexe nesses campos,
+	// então não precisam de lock próprio. A pausa entre capítulos e entre lotes
+	// vale para o app inteiro: antes ela era por job, e com vários jobs um
+	// pegava a vaga enquanto o outro "pausava" — na prática, sem pausa nenhuma.
+	batchSize  int                  // capítulos por lote antes da pausa longa (0 = sem lotes)
+	batchPause func() time.Duration // pausa longa entre lotes (com jitter)
+	lastEnd    time.Time            // fim do último capítulo baixado (qualquer job)
+	inBatch    int                  // capítulos já baixados no lote atual
+	extraDelay time.Duration        // backoff adaptativo: cresce a cada bloqueio sofrido
+
 	mu      sync.Mutex
 	jobs    map[string]*domain.Job
 	cancels map[string]context.CancelFunc
@@ -98,18 +108,37 @@ func WithChapterDelay(base time.Duration) Option {
 	}
 }
 
+// WithBatches agrupa os downloads em lotes: depois de `size` capítulos seguidos
+// (em todo o app), espera `pause` (+ jitter) antes do próximo. É o que deixa o
+// "baixar todos" passar sem o site detectar atividade incomum.
+func WithBatches(size int, pause time.Duration) Option {
+	return func(d *Downloader) {
+		if size <= 0 || pause <= 0 {
+			return
+		}
+		d.batchSize = size
+		d.batchPause = func() time.Duration {
+			return pause + time.Duration(rand.Int63n(int64(pause/2)+1))
+		}
+	}
+}
+
+// maxExtraDelay limita o backoff adaptativo entre capítulos.
+const maxExtraDelay = 2 * time.Minute
+
 // NewDownloader builds a Downloader. Extra behaviour (gate, persistence,
 // throttle) é ligada via Option.
 func NewDownloader(reg SourceRegistry, store PageSaver, bus *EventBus, opts ...Option) *Downloader {
 	d := &Downloader{
-		reg:     reg,
-		store:   store,
-		bus:     bus,
-		now:     time.Now,
-		delay:   func() time.Duration { return 0 },
-		slot:    make(chan struct{}, 1), // 1 = um capítulo por vez em todo o app
-		jobs:    map[string]*domain.Job{},
-		cancels: map[string]context.CancelFunc{},
+		reg:        reg,
+		store:      store,
+		bus:        bus,
+		now:        time.Now,
+		delay:      func() time.Duration { return 0 },
+		batchPause: func() time.Duration { return 0 },
+		slot:       make(chan struct{}, 1), // 1 = um capítulo por vez em todo o app
+		jobs:       map[string]*domain.Job{},
+		cancels:    map[string]context.CancelFunc{},
 	}
 	for _, o := range opts {
 		o(d)
@@ -182,6 +211,7 @@ func (d *Downloader) ClearHistory() int {
 
 // normalizeInterrupted rebaixa estados "vivos" que não sobrevivem ao restart.
 func normalizeInterrupted(j *domain.Job) {
+	j.PausedUntil, j.PauseReason = nil, ""
 	for i := range j.Tasks {
 		if j.Tasks[i].Status == domain.StatusRunning || j.Tasks[i].Status == domain.StatusQueued {
 			j.Tasks[i].Status = domain.StatusFailed
@@ -355,9 +385,6 @@ func (d *Downloader) run(ctx context.Context, src domain.Source, job *domain.Job
 	d.setJobStatus(job.ID, domain.StatusRunning)
 	failed := false
 	blockWaits := 0
-	// Backoff adaptativo: a cada bloqueio, o job passa a ir mais devagar entre
-	// capítulos, para não voltar a tripar o rate-limit do site logo em seguida.
-	var extraDelay time.Duration
 	for i := 0; i < len(job.Tasks); i++ {
 		// Já concluído (ex.: retry no mesmo job só resetou parte dos capítulos):
 		// não re-baixa. Numa fila nova todos estão "queued", então nada é pulado.
@@ -383,7 +410,6 @@ func (d *Downloader) run(ctx context.Context, src domain.Source, job *domain.Job
 					continue
 				}
 				blockWaits++
-				extraDelay += 15 * time.Second // vai mais devagar depois de apanhar
 				d.setTaskStatus(job.ID, i, domain.StatusQueued,
 					"bloqueio do site — aguardando liberação "+be.RawTime)
 				d.persist(job.ID)
@@ -398,11 +424,6 @@ func (d *Downloader) run(ctx context.Context, src domain.Source, job *domain.Job
 				continue
 			}
 		}
-		if i > 0 {
-			// pacing entre capítulos (fora do slot: não trava outros jobs).
-			// extraDelay cresce a cada bloqueio já sofrido (backoff adaptativo).
-			d.pause(ctx, d.delay()+extraDelay)
-		}
 		// Um capítulo por vez em todo o app: mesmo com vários jobs (por volume,
 		// refazer etc.), nunca baixamos dois capítulos ao mesmo tempo.
 		if !d.acquire(ctx) {
@@ -410,7 +431,23 @@ func (d *Downloader) run(ctx context.Context, src domain.Source, job *domain.Job
 			d.persist(job.ID)
 			continue
 		}
+		// Com o slot na mão, respeita o ritmo global: pausa desde o fim do
+		// último capítulo (de qualquer job) e a pausa longa entre lotes.
+		if !d.waitTurn(ctx, job.ID) {
+			d.release()
+			d.setTaskStatus(job.ID, i, domain.StatusCanceled, "")
+			d.persist(job.ID)
+			continue
+		}
+		// o bloqueio pode ter começado enquanto esperávamos a vez
+		if d.gate != nil && d.gate.Blocked(d.now()) != nil {
+			d.release()
+			i--
+			continue
+		}
 		err := d.runChapter(ctx, src, job, i)
+		_, blocked := domain.AsBlocked(err)
+		d.chapterEnded(blocked)
 		d.release()
 		if err != nil {
 			if d.gate != nil {
@@ -418,7 +455,7 @@ func (d *Downloader) run(ctx context.Context, src domain.Source, job *domain.Job
 			}
 			// Bloqueio no meio do capítulo: não é falha definitiva. Volta uma
 			// posição para a checagem da gate, que vai esperar a liberação e refazer.
-			if _, ok := domain.AsBlocked(err); ok {
+			if blocked {
 				i--
 				continue
 			}
@@ -459,6 +496,77 @@ func (d *Downloader) acquire(ctx context.Context) bool {
 // release devolve o slot global para o próximo capítulo (de qualquer job).
 func (d *Downloader) release() { <-d.slot }
 
+// waitTurn aplica o ritmo global antes de um capítulo. Só deve ser chamada com
+// o slot na mão. Espera:
+//   - a pausa longa entre lotes, se o lote atual já encheu; ou
+//   - a pausa curta entre capítulos (+ backoff), contada do fim do anterior.
+//
+// Se o app ficou parado mais que uma pausa de lote, o lote recomeça do zero
+// (o site já "esfriou"). Enquanto espera, o job expõe pausedUntil/pauseReason
+// para a UI mostrar a contagem. Devolve false se o contexto for cancelado.
+func (d *Downloader) waitTurn(ctx context.Context, jobID string) bool {
+	if d.lastEnd.IsZero() {
+		return true // primeiro capítulo desde que o app abriu
+	}
+	idle := d.now().Sub(d.lastEnd)
+	var wait time.Duration
+	reason := ""
+	if d.batchSize > 0 && d.inBatch >= d.batchSize {
+		bp := d.batchPause()
+		if idle < bp {
+			wait = bp - idle
+			reason = fmt.Sprintf("pausa entre lotes de %d capítulos (anti-bloqueio do site)", d.batchSize)
+		}
+		d.inBatch = 0
+	} else {
+		if d.batchSize > 0 && idle >= d.batchPause() {
+			d.inBatch = 0 // ficou ocioso: o site já esfriou, lote novo
+		}
+		if gap := d.delay() + d.extraDelay; idle < gap {
+			wait = gap - idle
+			reason = "intervalo entre capítulos (anti-bloqueio do site)"
+		}
+	}
+	if wait <= 0 {
+		return true
+	}
+	d.setPause(jobID, d.now().Add(wait), reason)
+	ok := d.sleepUntil(ctx, d.now().Add(wait))
+	d.setPause(jobID, time.Time{}, "")
+	return ok
+}
+
+// chapterEnded registra o fim de um capítulo no ritmo global (com o slot na
+// mão). Um bloqueio zera o lote e deixa os próximos capítulos mais lentos.
+func (d *Downloader) chapterEnded(blocked bool) {
+	d.lastEnd = d.now()
+	if blocked {
+		d.inBatch = 0
+		if d.extraDelay < maxExtraDelay {
+			d.extraDelay += 15 * time.Second
+		}
+		return
+	}
+	d.inBatch++
+}
+
+// setPause expõe (ou limpa, com until zero) a pausa anti-bloqueio do job e
+// avisa a UI para re-buscar o status.
+func (d *Downloader) setPause(id string, until time.Time, reason string) {
+	d.mu.Lock()
+	if j := d.jobs[id]; j != nil {
+		if until.IsZero() {
+			j.PausedUntil = nil
+		} else {
+			u := until
+			j.PausedUntil = &u
+		}
+		j.PauseReason = reason
+	}
+	d.mu.Unlock()
+	d.bus.Publish(domain.Event{Type: domain.EventPause, JobID: id, Message: reason})
+}
+
 // sleepUntil dorme até `until` respeitando o cancelamento do contexto. Devolve
 // true se chegou ao horário, ou false se o contexto foi cancelado antes.
 func (d *Downloader) sleepUntil(ctx context.Context, until time.Time) bool {
@@ -473,19 +581,6 @@ func (d *Downloader) sleepUntil(ctx context.Context, until time.Time) bool {
 		return false
 	case <-t.C:
 		return true
-	}
-}
-
-// pause dorme dur respeitando o cancelamento do contexto (no-op se dur <= 0).
-func (d *Downloader) pause(ctx context.Context, dur time.Duration) {
-	if dur <= 0 {
-		return
-	}
-	t := time.NewTimer(dur)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
 	}
 }
 

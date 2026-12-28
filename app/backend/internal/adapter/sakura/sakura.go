@@ -109,13 +109,26 @@ func (a *Adapter) Chapters(ctx context.Context, slug string) (domain.ChapterList
 // converge para 100% (cada passada erra páginas diferentes).
 const maxDownloadAttempts = 3
 
+// retryPause é a espera antes de re-navegar o mesmo capítulo.
+const retryPause = 5 * time.Second
+
 // DownloadChapter navigates the reader and streams every page image in order.
 func (a *Adapter) DownloadChapter(ctx context.Context, ch domain.Chapter, sink domain.PageSink) error {
 	pages := map[int][]byte{}
 	for attempt := 0; attempt < maxDownloadAttempts && ctx.Err() == nil; attempt++ {
+		if attempt > 0 {
+			// re-navegar na hora parece robô: dá um respiro antes de tentar de novo
+			select {
+			case <-ctx.Done():
+			case <-time.After(retryPause):
+			}
+		}
 		err := a.captureOnce(ctx, ch, pages)
 		if err == domain.ErrReaderCaptcha {
 			return err // captcha não some com retry
+		}
+		if _, ok := domain.AsBlocked(err); ok {
+			return err // bloqueado: insistir só estende a punição
 		}
 		if err != nil && len(pages) == 0 {
 			return err

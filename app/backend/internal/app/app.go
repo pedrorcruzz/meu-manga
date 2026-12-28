@@ -118,6 +118,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		usecase.WithRepo(history),
 		usecase.WithGate(gate),
 		usecase.WithChapterDelay(cfg.ChapterDelay),
+		usecase.WithBatches(cfg.BatchSize, cfg.BatchPause),
 		usecase.WithRetention(cfg.HistoryRetention))
 	settings := usecase.NewSettings(store, dialog.New(), history)
 	// reaplica a pasta de download escolhida pelo usuário e persistida no SQLite
