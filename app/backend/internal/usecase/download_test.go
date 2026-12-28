@@ -32,7 +32,7 @@ func (f *fakeSource) DownloadChapter(_ context.Context, _ domain.Chapter, sink d
 type fakeReg struct{ src domain.Source }
 
 func (r fakeReg) Get(string) (domain.Source, error) { return r.src, nil }
-func (r fakeReg) List() []domain.SourceInfo        { return nil }
+func (r fakeReg) List() []domain.SourceInfo         { return nil }
 
 type nopSaver struct{}
 
