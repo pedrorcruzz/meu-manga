@@ -70,7 +70,7 @@ Não precisa instalar Go, Node nem nada: é um programa só.
 
 | Sistema | Arquivo | Como abrir |
 |---|---|---|
-| **Windows** | `MeuManga-…-windows-x64.zip` | Extraia e dê dois cliques no `MeuManga.exe` |
+| **Windows** | `MeuManga-…-windows-x64.exe` (ou o `.zip`) | Dois cliques no `.exe` |
 | **macOS** (Apple Silicon e Intel) | `MeuManga-…-macos.dmg` | Abra o `.dmg` e arraste o **Meu Mangá** para **Aplicativos** |
 | **Linux** | `MeuManga-…-linux-x86_64.AppImage` | Dê permissão de execução e dois cliques (ou use o `.tar.gz`) |
 
