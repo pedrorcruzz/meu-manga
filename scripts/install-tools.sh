@@ -5,7 +5,7 @@ set -euo pipefail
 
 # Go precisa bater com a diretiva `go` do go.mod (apt costuma trazer uma versão
 # antiga demais, por isso no Linux baixamos o tarball oficial nesta versão).
-GO_VERSION="1.25.4"
+GO_VERSION="1.27.5"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"

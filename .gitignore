@@ -9,16 +9,18 @@ node_modules/
 .run/
 app/backend/bin/
 app/backend/coverage*.out
+/dist/
 app/frontend/.output/
 app/frontend/.nitro/
 app/frontend/dist/
+# build do frontend copiado para o embed do backend (fica só o .gitkeep)
+app/backend/internal/infra/webui/dist/*
+!app/backend/internal/infra/webui/dist/.gitkeep
+app/backend/*.syso
 app/frontend/.vite/
 
 # rotas geradas pelo TanStack (regeneradas no build)
 app/frontend/src/routeTree.gen.ts
-
-# testes
-*_test.go
 
 # ferramentas de IA / notas internas
 CLAUDE.md

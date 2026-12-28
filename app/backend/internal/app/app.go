@@ -1,0 +1,282 @@
+// Package app monta o Meu Mangá (composition root): sessão, navegador headless,
+// conectores, histórico, casos de uso e o servidor HTTP com a UI embutida.
+// O cmd/meumanga só cuida do ciclo de vida (bandeja, navegador, sinais).
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+
+	"meumanga/internal/adapter/registry"
+	"meumanga/internal/adapter/sakura"
+	"meumanga/internal/config"
+	"meumanga/internal/domain"
+	"meumanga/internal/infra/browser"
+	"meumanga/internal/infra/cookies"
+	"meumanga/internal/infra/dialog"
+	"meumanga/internal/infra/httpapi"
+	"meumanga/internal/infra/httpclient"
+	"meumanga/internal/infra/jobstore"
+	"meumanga/internal/infra/session"
+	"meumanga/internal/infra/storage"
+	"meumanga/internal/infra/webui"
+	"meumanga/internal/usecase"
+)
+
+// App é uma instância rodando do Meu Mangá.
+type App struct {
+	cfg      config.Config
+	srv      *http.Server
+	ln       net.Listener
+	engine   *browser.Engine
+	history  *jobstore.Store
+	quit     chan struct{}
+	quitOnce sync.Once
+	stopOnce sync.Once
+	URL      string
+}
+
+// Options ajusta a montagem (testes e dev).
+type Options struct {
+	Version string
+	// UI sobrescreve os arquivos do frontend (nil = o build embutido).
+	UI fs.FS
+}
+
+// New monta tudo e já reserva a porta (mas ainda não atende: chame Serve).
+func New(cfg config.Config, opts Options) (*App, error) {
+	home, _ := os.UserHomeDir()
+
+	history, err := jobstore.Open(filepath.Join(cfg.DataDir, "meumanga.db"))
+	if err != nil {
+		return nil, fmt.Errorf("job store: %w", err)
+	}
+
+	// cliente HTTP com fingerprint de Chrome (busca + probe da sessão)
+	client, err := httpclient.New(sakura.Host, nil)
+	if err != nil {
+		history.Close()
+		return nil, fmt.Errorf("http client: %w", err)
+	}
+
+	// sessão Cloudflare reaproveitada do navegador real do usuário (acha o
+	// cf_clearance mais recente entre os Chromium instalados) ou colada à mão
+	sess := session.New(session.Options{
+		Host:     sakura.Host,
+		Finder:   cookies.New(cookies.DefaultBrowsers(home)),
+		KV:       history,
+		Override: cfg.UserAgent,
+		GOOS:     runtime.GOOS,
+		Probe: func(ctx context.Context, s domain.Session) (int, error) {
+			_, status, err := client.Do(ctx, s, sakura.ProbeURL)
+			return status, err
+		},
+	})
+	client.SetSession(sess)
+
+	// motor de browser headless (capítulos + download)
+	engine := browser.NewEngine(cfg.BrowserBin, cfg.Headless, sess)
+	openPage := func(ctx context.Context, host string) (sakura.Page, error) {
+		p, err := engine.Open(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		return p, nil
+	}
+
+	reg := registry.New()
+	reg.Register(sakura.New(client, openPage))
+
+	store := storage.New(cfg.DownloadDir)
+	if err := store.SetRoot(cfg.DownloadDir); err != nil {
+		history.Close()
+		return nil, fmt.Errorf("download dir: %w", err)
+	}
+
+	// gate do bloqueio temporário (rate-limit do site), persistida no histórico
+	gate := &domain.RateGate{}
+	gate.SetPersist(func(until time.Time, raw string) { _ = history.SaveBlock(until, raw) })
+	if until, raw, err := history.LoadBlock(); err == nil && !until.IsZero() {
+		gate.Trip(until, raw)
+	}
+
+	bus := usecase.NewEventBus()
+	library := usecase.NewLibrary(reg)
+	library.SetGate(gate)
+	downloader := usecase.NewDownloader(reg, store, bus,
+		usecase.WithRepo(history),
+		usecase.WithGate(gate),
+		usecase.WithChapterDelay(cfg.ChapterDelay),
+		usecase.WithRetention(cfg.HistoryRetention))
+	settings := usecase.NewSettings(store, dialog.New(), history)
+	// reaplica a pasta de download escolhida pelo usuário e persistida no SQLite
+	settings.RestoreDownloadDir()
+	// editor "Consertar volumes": lê/edita a pasta em disco (mesmo store), com
+	// guard contra corrida com downloads em andamento.
+	editor := usecase.NewMangaEditor(store, downloader, history)
+	// editor "Consertar da pasta": mesma lógica sobre uma pasta escolhida em
+	// qualquer lugar do disco (ex.: obra já movida para um SSD externo).
+	folderEditor := usecase.NewFolderEditor(func(root string) usecase.EditStore {
+		return storage.New(root)
+	}, downloader, history)
+
+	ui := opts.UI
+	if ui == nil {
+		ui = webui.FS()
+	}
+
+	a := &App{cfg: cfg, engine: engine, history: history, quit: make(chan struct{})}
+
+	server := httpapi.New(httpapi.Deps{
+		Library:      library,
+		Downloads:    downloader,
+		Settings:     settings,
+		Events:       bus,
+		Session:      sess,
+		Host:         sakura.Host,
+		Gate:         gate,
+		Quit:         a.RequestQuit,
+		Files:        store,
+		Editor:       editor,
+		FolderEditor: folderEditor,
+		Mounts:       history,
+		UI:           webui.Handler(ui),
+		Version:      opts.Version,
+	})
+
+	ln, err := listen(cfg.Addr)
+	if err != nil {
+		engine.Close()
+		history.Close()
+		return nil, err
+	}
+	a.ln = ln
+	a.URL = "http://" + browserHost(ln.Addr().String())
+	a.srv = &http.Server{Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	writeInstance(cfg.DataDir, a.URL)
+	return a, nil
+}
+
+// Serve atende até Shutdown. Devolve nil no encerramento normal.
+func (a *App) Serve() error {
+	log.Printf("meu-manga em %s (downloads -> %s)", a.URL, a.cfg.DownloadDir)
+	if err := a.srv.Serve(a.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// RequestQuit pede o encerramento (botão Encerrar da UI ou Sair da bandeja).
+func (a *App) RequestQuit() { a.quitOnce.Do(func() { close(a.quit) }) }
+
+// QuitRequested fecha quando alguém pede para encerrar.
+func (a *App) QuitRequested() <-chan struct{} { return a.quit }
+
+// Shutdown fecha o servidor, o Chromium headless e o banco. Idempotente.
+func (a *App) Shutdown(ctx context.Context) {
+	a.stopOnce.Do(func() {
+		_ = a.srv.Shutdown(ctx)
+		a.engine.Close()
+		_ = a.history.Close()
+		removeInstance(a.cfg.DataDir, a.URL)
+		log.Println("tchau")
+	})
+}
+
+// listen tenta o endereço configurado; se a porta estiver ocupada por outro
+// programa, cai numa porta livre do 127.0.0.1.
+func listen(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err == nil {
+		return ln, nil
+	}
+	host, _, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil || host == "" {
+		host = "127.0.0.1"
+	}
+	log.Printf("porta de %s ocupada (%v) — usando uma porta livre", addr, err)
+	return net.Listen("tcp", net.JoinHostPort(host, "0"))
+}
+
+// browserHost troca 0.0.0.0/:: por localhost, para abrir no navegador.
+func browserHost(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "127.0.0.1" {
+		host = "localhost"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// ---- instância única ----
+
+const instanceFile = "instance.json"
+
+type instance struct {
+	URL string `json:"url"`
+	PID int    `json:"pid"`
+}
+
+func writeInstance(dataDir, url string) {
+	raw, _ := json.Marshal(instance{URL: url, PID: os.Getpid()})
+	_ = os.WriteFile(filepath.Join(dataDir, instanceFile), raw, 0o644)
+}
+
+func removeInstance(dataDir, url string) {
+	path := filepath.Join(dataDir, instanceFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var in instance
+	if json.Unmarshal(raw, &in) == nil && in.URL == url && in.PID == os.Getpid() {
+		_ = os.Remove(path)
+	}
+}
+
+// Running devolve a URL de um Meu Mangá que já está rodando nesta máquina (pela
+// porta padrão ou pela última instância registrada), ou "".
+func Running(cfg config.Config) string {
+	candidates := []string{"http://" + browserHost(cfg.Addr)}
+	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, instanceFile)); err == nil {
+		var in instance
+		if json.Unmarshal(raw, &in) == nil && in.URL != "" {
+			candidates = append(candidates, in.URL)
+		}
+	}
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	for _, u := range candidates {
+		if isMeuManga(client, u) {
+			return u
+		}
+	}
+	return ""
+}
+
+func isMeuManga(client *http.Client, base string) bool {
+	resp, err := client.Get(base + "/api/ping")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var h struct {
+		App string `json:"app"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&h) != nil {
+		return false
+	}
+	return h.App == "meu-manga"
+}

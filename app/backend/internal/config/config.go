@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/go-rod/rod/lib/launcher"
 )
 
 // Config holds all runtime settings, overridable via environment variables.
@@ -13,25 +15,22 @@ type Config struct {
 	DownloadDir      string // raiz onde os mangás são salvos
 	BrowserBin       string // caminho do Chromium (vazio = rod baixa o seu)
 	Headless         bool
-	UserAgent        string        // UA que casa com o cookie cf_clearance
+	UserAgent        string        // força um UA (vazio = descobre o do navegador)
 	MaxWorkers       int           // downloads de capítulos em paralelo
 	DataDir          string        // onde fica o banco do histórico (SQLite)
 	ChapterDelay     time.Duration // espera base entre capítulos (throttle anti rate-limit)
 	HistoryRetention time.Duration // poda jobs finalizados mais velhos no boot (0 = nunca)
 }
 
-const defaultUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
-	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
-
 // Load builds a Config from defaults + environment overrides.
 func Load() Config {
 	home, _ := os.UserHomeDir()
 	c := Config{
-		Addr:             env("MM_ADDR", ":8080"),
+		Addr:             env("MM_ADDR", "127.0.0.1:8080"),
 		DownloadDir:      env("MM_DOWNLOAD_DIR", filepath.Join(home, "Downloads")),
-		BrowserBin:       env("MM_BROWSER_BIN", defaultBrowserBin(home)),
+		BrowserBin:       env("MM_BROWSER_BIN", defaultBrowserBin()),
 		Headless:         env("MM_HEADLESS", "true") != "false",
-		UserAgent:        env("MM_USER_AGENT", defaultUA),
+		UserAgent:        os.Getenv("MM_USER_AGENT"),
 		MaxWorkers:       2,
 		DataDir:          env("MM_DATA_DIR", filepath.Join(home, ".meumanga")),
 		ChapterDelay:     time.Duration(envInt("MM_CHAPTER_DELAY_MS", 5000)) * time.Millisecond,
@@ -50,12 +49,10 @@ func envInt(key string, def int) int {
 	return def
 }
 
-// defaultBrowserBin prefere o Chromium já baixado pelo Playwright, se existir.
-func defaultBrowserBin(home string) string {
-	p := filepath.Join(home, "Library", "Caches", "ms-playwright",
-		"chromium-1228", "chrome-mac-arm64",
-		"Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing")
-	if _, err := os.Stat(p); err == nil {
+// defaultBrowserBin usa o Chrome/Edge/Brave/Chromium já instalado, se houver;
+// vazio faz o rod baixar o Chromium dele na primeira vez.
+func defaultBrowserBin() string {
+	if p, ok := launcher.LookPath(); ok {
 		return p
 	}
 	return ""

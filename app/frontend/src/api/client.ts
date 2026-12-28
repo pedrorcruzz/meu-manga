@@ -1,8 +1,6 @@
-// Cliente da API do backend Go. Aponta direto pro backend (:8080) - funciona
-// em dev e em produção (o backend libera CORS), sem depender de proxy.
-export const API_BASE =
-  (typeof process !== 'undefined' && process.env?.MM_BACKEND) ||
-  'http://localhost:8080'
+// Cliente da API do backend Go. Mesmo origin: em produção o próprio backend
+// serve esta UI; em dev o Vite faz proxy de /api pro backend.
+export const API_BASE = ''
 
 // Lançado quando o backend retorna 424 - sessão Cloudflare inválida.
 export class NoSessionError extends Error {
@@ -17,10 +15,27 @@ export interface Source {
   name: string
 }
 
+/** Por que a sessão não vale (vem do backend). */
+export type SessionReason =
+  | 'ok'
+  | 'no_cookie'
+  | 'expired'
+  | 'app_bound'
+  | 'locked'
+  | 'no_key'
+  | 'decrypt'
+  | 'rejected'
+  | 'manual_bad'
+
 export interface SessionInfo {
   valid: boolean
   source: string
   detail: string
+  reason?: SessionReason
+  /** Navegador de onde veio o cookie ("manual" se colado à mão). */
+  browser?: string
+  /** Há um cookie colado à mão salvo. */
+  manual?: boolean
 }
 
 /**
@@ -39,6 +54,7 @@ export interface BlockInfo {
 
 export interface Health {
   status: string
+  version?: string
   session: SessionInfo
   block: BlockInfo | null
 }
@@ -406,6 +422,20 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => req<Health>('/health'),
+  /** Informa o UA deste navegador: o backend testa ele junto do cookie. */
+  reportUserAgent: (userAgent: string) =>
+    req<void>('/session/ua', {
+      method: 'POST',
+      body: JSON.stringify({ userAgent }),
+    }),
+  /** Salva um cf_clearance colado à mão (o backend testa antes de salvar). */
+  setManualSession: (cfClearance: string, userAgent: string) =>
+    req<Health>('/session/manual', {
+      method: 'POST',
+      body: JSON.stringify({ cfClearance, userAgent }),
+    }),
+  clearManualSession: () =>
+    req<void>('/session/manual', { method: 'DELETE' }),
   sources: () => req<Source[]>('/sources'),
   search: (source: string, q: string) =>
     req<SearchResult[]>(
@@ -742,8 +772,8 @@ export const api = {
         body: JSON.stringify({ path, ...b }),
       }),
   }),
-  /** Encerra o backend e o servidor de desenvolvimento. Falhas de rede são
-   *  esperadas - o servidor mata a si mesmo no meio da resposta. */
+  /** Encerra o app (backend + bandeja). Falhas de rede são esperadas - o
+   *  servidor encerra a si mesmo no meio da resposta. */
   quit: async (): Promise<void> => {
     try {
       await fetch(`${API_BASE}/api/quit`, {
