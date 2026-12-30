@@ -43,11 +43,11 @@
 
 - `make test` runs the suite; `make cover-gate` enforces **90%** on the pure
   packages. See [testing.md](testing.md).
-- Table-driven tests in Go. Mock ports (browser, cookies, http) — never hit the
+- Table-driven tests in Go. Mock ports (http, files) — never hit the
   live site in unit tests.
 
 ## Adding a site
 
-Follow the `add-site` skill: recon → adapter package → register in `internal/app`
-→ tests ≥90% → `docs/sites/<name>.md`. Never leak the new site's quirks outside
+Licence check ([architecture.md](architecture.md#which-sites-qualify)) → adapter
+package → register in `internal/app` → tests ≥90% → `docs/sites/<name>.md`. Never leak the new site's quirks outside
 its adapter package.
