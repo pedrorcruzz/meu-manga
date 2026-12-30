@@ -15,8 +15,8 @@
 > passou a cifrar as páginas, e foi removido. Os conectores atuais funcionam, mas o
 > catálogo ficou pequeno: só 5 obras. Detalhes em [SAKURA.md](SAKURA.md).
 >
-> **O que está sendo feito:** estamos pesquisando os melhores conectores, em PT-BR e
-> EN. A próxima versão sai quando o catálogo estiver melhor. Até lá, dá para
+> **O que está sendo feito:** os melhores conectores, em PT-BR e EN, estão em
+> pesquisa. A próxima versão sai quando o catálogo estiver melhor. Até lá, dá para
 > [rodar pelo código](#4-para-desenvolvedores).
 
 <p align="center">

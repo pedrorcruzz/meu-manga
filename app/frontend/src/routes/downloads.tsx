@@ -199,8 +199,8 @@ function DownloadsPage() {
   const list = data ?? []
 
   // Job já existente do mangá pendente (qualquer sessão): usado para ler a pasta
-  // central e saber quais volumes já estão no disco, com a capa real. Preferimos
-  // um job com capítulos concluídos; a árvore dele traz a coleção inteira.
+  // central e saber quais volumes já estão no disco, com a capa real. A preferência
+  // é por um job com capítulos concluídos; a árvore dele traz a coleção inteira.
   const pendingJob = useMemo(() => {
     if (!pending) return null
     const same = list.filter(
@@ -351,8 +351,8 @@ function DownloadsPage() {
     }
     try {
       const { jobId } = await api.createJob(body)
-      // Não removemos mais o volume da lista: ele fica visível e passa a exibir
-      // o estado (baixando → baixado). Associamos cada volume ao job criado.
+      // O volume não sai mais da lista: ele fica visível e passa a exibir o
+      // estado (baixando → baixado). Cada volume fica associado ao job criado.
       setVolumeJobs((prev) => {
         const next = { ...prev }
         for (const v of vols) next[v.name] = jobId
@@ -523,7 +523,7 @@ function DownloadsPage() {
           downloadsColumn
         )}
 
-        {/* Popup de confirmação da nossa interface (sem alert do browser) */}
+        {/* Popup de confirmação da própria interface (sem alert do browser) */}
         {confirmState && (
           <ConfirmDialog
             title={confirmState.title}
@@ -1088,7 +1088,7 @@ function PaceNote() {
         <span className="font-semibold text-sky-200">
           Baixando com calma, de propósito.
         </span>{' '}
-        Vamos um capítulo por vez, com pausas, para não sobrecarregar os sites
+        O app baixa um capítulo por vez, com pausas, para não sobrecarregar os sites
         dos autores. Se um deles pedir para esperar, o download{' '}
         <span className="font-semibold text-sky-200">
           espera e retoma sozinho
