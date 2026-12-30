@@ -1,10 +1,13 @@
 // Comando meumanga: o app desktop. Sobe o servidor local com a UI embutida,
-// abre o navegador e fica na bandeja do sistema com "Abrir" e "Sair".
+// abre o navegador e fica na bandeja do sistema com "Abrir" e "Encerrar".
 //
 //	meumanga               app normal (bandeja + abre o navegador)
 //	meumanga --no-tray     sem bandeja (terminal/servidor; Ctrl+C encerra)
 //	meumanga --no-browser  não abre o navegador ao iniciar
 //	meumanga --quit        encerra o Meu Mangá aberto (o instalador usa)
+//
+// "Desinstalar" (bandeja ou Configurações) encerra e apaga a pasta do app e o
+// programa; os mangás baixados ficam.
 package main
 
 import (
@@ -16,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,9 +60,11 @@ func main() {
 	migrated := false
 	var migrateErr error
 	if os.Getenv("MM_DATA_DIR") == "" {
-		if url := app.Running(legacy); url != "" {
-			_ = opener.Open(url)
-			return
+		if url, v := app.RunningVersion(legacy); url != "" {
+			if !takeOver(legacy, v) {
+				_ = opener.Open(url)
+				return
+			}
 		}
 		migrated, migrateErr = config.MigrateDataDir(legacy.DataDir, cfg.DataDir)
 	}
@@ -72,10 +78,12 @@ func main() {
 	}
 
 	// já tem um Meu Mangá rodando? só abre o navegador nele e sai
-	if url := app.Running(cfg); url != "" {
-		log.Printf("já está rodando em %s — abrindo o navegador", url)
-		_ = opener.Open(url)
-		return
+	if url, v := app.RunningVersion(cfg); url != "" {
+		if !takeOver(cfg, v) {
+			log.Printf("já está rodando em %s — abrindo o navegador", url)
+			_ = opener.Open(url)
+			return
+		}
 	}
 
 	a, err := app.New(cfg, app.Options{Version: version})
@@ -99,10 +107,26 @@ func main() {
 		a.RequestQuit()
 	}()
 
+	// shutdown roda pelo Encerrar (UI/bandeja), pelo Ctrl+C e pela saída da
+	// bandeja; pode vir mais de uma vez. Se foi pedido Desinstalar, apaga tudo
+	// depois de desligar (no macOS o Quit da bandeja termina o processo, então
+	// tem que ser aqui e não depois do runTray).
+	var stopOnce sync.Once
 	shutdown := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		a.Shutdown(ctx)
+		stopOnce.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			a.Shutdown(ctx)
+			if a.UninstallRequested() {
+				// outra cópia aberta na pasta antiga também cai
+				app.StopRunning(legacy, 5*time.Second)
+				dirs := []string{cfg.DataDir}
+				if os.Getenv("MM_DATA_DIR") == "" {
+					dirs = append(dirs, legacy.DataDir) // pasta de dados fixa: não mexe na antiga
+				}
+				uninstall(newUninstallPlan(dirs...))
+			}
+		})
 	}
 
 	if *noTray {
@@ -143,4 +167,15 @@ func fatal(err error) {
 	log.Printf("erro ao iniciar: %v", err)
 	showError(fmt.Sprintf("Não deu pra iniciar o Meu Mangá:\n\n%v", err))
 	os.Exit(1)
+}
+
+// takeOver: abriu uma versão diferente da que está rodando (atualizou por cima
+// no Mac/Linux, ou trocou de AppImage)? A nova encerra a antiga e assume, em
+// vez de só abrir o navegador na antiga. Devolve true se a antiga saiu.
+func takeOver(c config.Config, running string) bool {
+	if version == "dev" || running == "" || running == version {
+		return false
+	}
+	log.Printf("versão %s aberta; esta é a %s — encerrando a antiga", running, version)
+	return app.StopRunning(c, 10*time.Second)
 }

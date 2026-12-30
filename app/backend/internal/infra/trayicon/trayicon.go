@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 )
 
 // State é o estado mostrado pela bolinha.
@@ -69,13 +70,9 @@ func WithDot(base []byte, s State) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// ToICO embala um PNG num .ico de uma imagem (o Windows aceita PNG dentro do
-// ICO desde o Vista).
-func ToICO(pngData []byte) ([]byte, error) {
-	cfg, err := png.DecodeConfig(bytes.NewReader(pngData))
-	if err != nil {
-		return nil, err
-	}
+// ToICO embala um ou mais PNGs (tamanhos diferentes do mesmo ícone) num .ico
+// (o Windows aceita PNG dentro do ICO desde o Vista e escolhe o tamanho certo).
+func ToICO(pngs ...[]byte) ([]byte, error) {
 	dim := func(n int) byte {
 		if n >= 256 {
 			return 0 // 0 = 256 no formato ICO
@@ -83,14 +80,72 @@ func ToICO(pngData []byte) ([]byte, error) {
 		return byte(n)
 	}
 	var out bytes.Buffer
-	// ICONDIR: reservado, tipo 1 (ícone), 1 imagem
-	_ = binary.Write(&out, binary.LittleEndian, [3]uint16{0, 1, 1})
-	// ICONDIRENTRY
-	out.Write([]byte{dim(cfg.Width), dim(cfg.Height), 0, 0})
-	_ = binary.Write(&out, binary.LittleEndian, uint16(1))  // planos
-	_ = binary.Write(&out, binary.LittleEndian, uint16(32)) // bits por pixel
-	_ = binary.Write(&out, binary.LittleEndian, uint32(len(pngData)))
-	_ = binary.Write(&out, binary.LittleEndian, uint32(6+16)) // offset dos dados
-	out.Write(pngData)
+	// ICONDIR: reservado, tipo 1 (ícone), quantidade de imagens
+	_ = binary.Write(&out, binary.LittleEndian, [3]uint16{0, 1, uint16(len(pngs))})
+	offset := 6 + 16*len(pngs)
+	for _, p := range pngs {
+		cfg, err := png.DecodeConfig(bytes.NewReader(p))
+		if err != nil {
+			return nil, err
+		}
+		// ICONDIRENTRY
+		out.Write([]byte{dim(cfg.Width), dim(cfg.Height), 0, 0})
+		_ = binary.Write(&out, binary.LittleEndian, uint16(1))  // planos
+		_ = binary.Write(&out, binary.LittleEndian, uint16(32)) // bits por pixel
+		_ = binary.Write(&out, binary.LittleEndian, uint32(len(p)))
+		_ = binary.Write(&out, binary.LittleEndian, uint32(offset)) // onde ficam os dados
+		offset += len(p)
+	}
+	for _, p := range pngs {
+		out.Write(p)
+	}
+	return out.Bytes(), nil
+}
+
+// Recolor pinta o glifo (ícone preto com transparência) de c, mantendo o alfa.
+func Recolor(glyph []byte, c color.RGBA) ([]byte, error) {
+	src, err := png.Decode(bytes.NewReader(glyph))
+	if err != nil {
+		return nil, err
+	}
+	b := src.Bounds()
+	img := image.NewNRGBA(b)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			_, _, _, a := src.At(x, y).RGBA()
+			img.SetNRGBA(x, y, color.NRGBA{c.R, c.G, c.B, uint8(a >> 8)})
+		}
+	}
+	return encode(img)
+}
+
+// Dot desenha uma bolinha de size px na cor do estado (o status no menu).
+func Dot(size int, s State) ([]byte, error) {
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	fill := s.Color()
+	c := float64(size) / 2
+	r := float64(size) * 0.3
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			dx, dy := float64(x)+0.5-c, float64(y)+0.5-c
+			// borda suavizada: 1 px de transição
+			a := r + 0.5 - math.Sqrt(dx*dx+dy*dy)
+			if a <= 0 {
+				continue
+			}
+			if a > 1 {
+				a = 1
+			}
+			img.SetNRGBA(x, y, color.NRGBA{fill.R, fill.G, fill.B, uint8(a * 255)})
+		}
+	}
+	return encode(img)
+}
+
+func encode(img image.Image) ([]byte, error) {
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
 	return out.Bytes(), nil
 }

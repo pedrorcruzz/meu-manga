@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"meumanga/internal/adapter/registry"
@@ -31,6 +32,7 @@ import (
 	"meumanga/internal/infra/session"
 	"meumanga/internal/infra/storage"
 	"meumanga/internal/infra/trayicon"
+	"meumanga/internal/infra/updates"
 	"meumanga/internal/infra/webui"
 	"meumanga/internal/usecase"
 )
@@ -45,9 +47,15 @@ type App struct {
 	quit     chan struct{}
 	sess     *session.Manager
 	gate     *domain.RateGate
+	bus      *usecase.EventBus
+	updates  *updates.Checker
+	version  string
 	quitOnce sync.Once
 	stopOnce sync.Once
-	URL      string
+	// uninstall: o encerramento pedido é uma desinstalação (o cmd apaga tudo
+	// depois do Shutdown).
+	uninstall atomic.Bool
+	URL       string
 }
 
 // Options ajusta a montagem (testes e dev).
@@ -147,7 +155,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		ui = webui.FS()
 	}
 
-	a := &App{cfg: cfg, engine: engine, history: history, sess: sess, gate: gate, quit: make(chan struct{})}
+	a := &App{cfg: cfg, engine: engine, history: history, sess: sess, gate: gate, bus: bus, version: opts.Version, updates: updates.New(opts.Version), quit: make(chan struct{})}
 
 	// "Resolver numa janela do app": abre o navegador instalado numa janela
 	// normal, o usuário passa o desafio e o cookie é lido do próprio navegador
@@ -207,6 +215,8 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		Host:         sakura.Host,
 		Gate:         gate,
 		Quit:         a.RequestQuit,
+		Uninstall:    a.RequestUninstall,
+		Updates:      a.Updates,
 		Files:        store,
 		Editor:       editor,
 		FolderEditor: folderEditor,
@@ -253,8 +263,25 @@ func (a *App) Health(ctx context.Context) (state trayicon.State, text string) {
 // DataDir é a pasta de dados do app (banco, log, marcador do atalho).
 func (a *App) DataDir() string { return a.cfg.DataDir }
 
-// RequestQuit pede o encerramento (botão Encerrar da UI ou Sair da bandeja).
+// RequestQuit pede o encerramento (botão Encerrar da UI ou da bandeja).
 func (a *App) RequestQuit() { a.quitOnce.Do(func() { close(a.quit) }) }
+
+// RequestUninstall pede o encerramento para desinstalar (Configurações ou
+// bandeja, depois da confirmação). Quem apaga os arquivos é o cmd, depois do
+// Shutdown.
+func (a *App) RequestUninstall() {
+	a.uninstall.Store(true)
+	a.RequestQuit()
+}
+
+// UninstallRequested diz se o encerramento pedido é uma desinstalação.
+func (a *App) UninstallRequested() bool { return a.uninstall.Load() }
+
+// Version é a versão do app ("dev" fora da release).
+func (a *App) Version() string { return a.version }
+
+// Updates diz se saiu versão nova (última release do GitHub, com cache).
+func (a *App) Updates(ctx context.Context) updates.Info { return a.updates.Check(ctx) }
 
 // QuitRequested fecha quando alguém pede para encerrar.
 func (a *App) QuitRequested() <-chan struct{} { return a.quit }
@@ -262,6 +289,15 @@ func (a *App) QuitRequested() <-chan struct{} { return a.quit }
 // Shutdown fecha o servidor, o Chromium headless e o banco. Idempotente.
 func (a *App) Shutdown(ctx context.Context) {
 	a.stopOnce.Do(func() {
+		// avisa as abas abertas (elas se fecham) e encerra os streams SSE,
+		// senão o srv.Shutdown espera por eles até o timeout
+		ev := domain.EventAppQuit
+		if a.UninstallRequested() {
+			ev = domain.EventAppUninstall
+		}
+		a.bus.Publish(domain.Event{Type: ev})
+		time.Sleep(300 * time.Millisecond)
+		a.bus.Close()
 		_ = a.srv.Shutdown(ctx)
 		a.engine.Close()
 		_ = a.history.Close()
@@ -326,6 +362,13 @@ func removeInstance(dataDir, url string) {
 // Running devolve a URL de um Meu Mangá que já está rodando nesta máquina (pela
 // porta padrão ou pela última instância registrada), ou "".
 func Running(cfg config.Config) string {
+	url, _ := RunningVersion(cfg)
+	return url
+}
+
+// RunningVersion é o Running com a versão da instância aberta (para a versão
+// nova assumir o lugar de uma antiga ainda aberta).
+func RunningVersion(cfg config.Config) (url, version string) {
 	candidates := []string{"http://" + browserHost(cfg.Addr)}
 	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, instanceFile)); err == nil {
 		var in instance
@@ -335,11 +378,11 @@ func Running(cfg config.Config) string {
 	}
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
 	for _, u := range candidates {
-		if isMeuManga(client, u) {
-			return u
+		if ok, v := pingMeuManga(client, u); ok {
+			return u, v
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // StopRunning encerra o Meu Mangá aberto (com esta config), pelo mesmo
@@ -363,16 +406,22 @@ func StopRunning(cfg config.Config, wait time.Duration) bool {
 }
 
 func isMeuManga(client *http.Client, base string) bool {
+	ok, _ := pingMeuManga(client, base)
+	return ok
+}
+
+func pingMeuManga(client *http.Client, base string) (bool, string) {
 	resp, err := client.Get(base + "/api/ping")
 	if err != nil {
-		return false
+		return false, ""
 	}
 	defer resp.Body.Close()
 	var h struct {
-		App string `json:"app"`
+		App     string `json:"app"`
+		Version string `json:"version"`
 	}
 	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&h) != nil {
-		return false
+		return false, ""
 	}
-	return h.App == "meu-manga"
+	return h.App == "meu-manga", h.Version
 }

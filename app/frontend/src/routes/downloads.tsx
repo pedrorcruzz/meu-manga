@@ -178,6 +178,8 @@ function DownloadsPage() {
   const { data, error, rawError } = useAsync(() => api.listJobs(), [listTick])
 
   useDownloadEvents((e) => {
+    // encerrar/desinstalar: quem cuida é o AppLifecycle (fecha a aba)
+    if (e.type === 'app_quit' || e.type === 'app_uninstall') return
     if (e.type === 'progress' && e.chapterNumber !== undefined) {
       const chapterNumber = e.chapterNumber
       setProgressMap((prev) => ({

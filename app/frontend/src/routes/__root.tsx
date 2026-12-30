@@ -7,12 +7,14 @@ import {
 } from '@tanstack/react-router'
 import * as React from 'react'
 import { Download, HardDrive, Layers, Settings } from 'lucide-react'
+import { AppLifecycle } from '~/components/AppLifecycle'
 import { BlockBanner } from '~/components/BlockBanner'
 import { CloudflareBanner } from '~/components/CloudflareBanner'
 import { DefaultCatchBoundary } from '~/components/DefaultCatchBoundary'
 import { NotFound } from '~/components/NotFound'
 import { QuitButton } from '~/components/QuitButton'
 import { SessionBadge } from '~/components/SessionBadge'
+import { VersionLink } from '~/components/VersionLink'
 import { SessionProvider } from '~/context/session'
 import appCss from '~/styles/app.css?url'
 import { seo } from '~/utils/seo'
@@ -45,6 +47,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100">
         <SessionProvider>
+          <AppLifecycle />
           <BlockBanner />
           <CloudflareBanner />
           <header className="border-b border-neutral-800/60 bg-neutral-950/80 backdrop-blur-sm">
@@ -123,6 +126,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 
           {/* Rodapé sutil com crédito do criador */}
           <footer className="flex items-center justify-center gap-1.5 border-t border-neutral-900 py-3 text-xs text-neutral-600">
+            <VersionLink />
+            <span aria-hidden="true">·</span>
             <span>feito por Pedro Rosa</span>
             <span aria-hidden="true">·</span>
             <a

@@ -106,7 +106,9 @@ without one, so a website open in the browser cannot drive the local API.
 | POST | `/api/session/ua` | body `{userAgent}` — UA of the browser that opened the app |
 | POST | `/api/session/manual` | body `{cfClearance, userAgent}` — paste a cookie (probed before saving) |
 | DELETE | `/api/session/manual` | drop the pasted cookie |
-| POST | `/api/quit` | shuts the app down (same as **Sair** in the tray) |
+| POST | `/api/quit` | shuts the app down (same as **Encerrar** in the tray); open tabs get an `app_quit` SSE event and close |
+| POST | `/api/uninstall` | shuts down and uninstalls (same as **Desinstalar** in the tray): removes the app dir and the program, keeps the downloaded manga; tabs get `app_uninstall` |
+| GET | `/api/update` | `{current, latest, available, url}` — latest GitHub release, cached 6 h |
 | GET | `/api/sources` | `[{id, name}]` |
 | GET | `/api/search?source=&q=` | `[{source, mangaId, slug, title, thumbUrl, rating, status, demographic, year, url}]` |
 | GET | `/api/manga/{source}/{slug}/chapters` | `{manga, chapters:[{id, number, title, url, date}]}` |
@@ -159,9 +161,18 @@ and shows a session badge/banner driven by `/api/health`.
 ## Desktop app & release
 
 `cmd/meumanga` starts the server, opens the default browser and shows a tray
-icon (`fyne.io/systray`) with **Abrir** and **Sair**. A second launch just opens
-the browser on the running instance (`/api/ping`); `--quit` stops it (the
-Windows installer uses this). The app data dir (`config.DefaultDataDir`) is
+icon (`fyne.io/systray`): a header with the version (opens the Releases page,
+flags a newer release), the status line, **Abrir**, the desktop shortcut
+(Windows), **Abrir pasta do app**, **Desinstalar Meu Mangá…** and **Encerrar**.
+Menu icons are Lucide glyphs rendered to `assets/menu` by
+`scripts/tray-icons.mjs` (template images on macOS, tinted elsewhere). A second
+launch just opens the browser on the running instance (`/api/ping`), unless its
+version differs: then the new one stops the old and takes over. `--quit` stops
+it (the Windows installer uses this). Uninstall runs after `Shutdown`: on
+macOS/Linux in-process (removes the `.app` bundle / AppImage / binary and the
+app dir); on Windows a detached hidden PowerShell waits for the process to exit,
+runs the Inno uninstaller silently when present, then deletes the app dir,
+the portable `.exe` and the shortcuts. The app data dir (`config.DefaultDataDir`) is
 `%LOCALAPPDATA%\MeuManga` on Windows, `~/Library/Application Support/MeuManga`
 on macOS and `$XDG_DATA_HOME/meumanga` on Linux; the legacy `~/.meumanga` is
 migrated once on start. Logs go to `meumanga.log` there. On Windows the

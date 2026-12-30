@@ -85,7 +85,7 @@ sistema:
 
 | Sistema | Clique esquerdo | Clique direito |
 |---|---|---|
-| **macOS** | menu (**Abrir Meu Mangá** / **Sair**) | menu |
+| **macOS** | menu (**Abrir Meu Mangá** / **Encerrar**) | menu |
 | **Windows** | abre o app | menu |
 | **Linux** | depende do ambiente (no GNOME, o menu) | menu |
 
@@ -187,9 +187,24 @@ Downloads/
             └── ...
 ```
 
-**Encerrar o programa:** pelo ícone na bandeja (**Sair**) ou pelo botão
-**Encerrar** no canto superior direito do app. Os dois desligam tudo e liberam a
-porta.
+**Encerrar o programa:** pelo ícone na bandeja (**Encerrar**) ou pelo botão
+**Encerrar** no canto superior direito do app. Os dois desligam tudo, liberam a
+porta e fecham as abas do app que estiverem abertas (se o navegador não deixar
+fechar, a aba mostra que o programa foi encerrado).
+
+**Versão e atualização:** o topo do menu da bandeja, o rodapé do app e o fim das
+Configurações mostram **Meu Mangá vX.Y.Z**. Clicar abre a página de versões
+(Releases). Quando sai uma versão nova, os três avisam e levam direto para ela.
+Basta instalar por cima: no Windows o instalador mostra a versão instalada e
+pergunta se pode sobrescrever; no Mac, arraste para Aplicativos e confirme
+**Substituir**; no Linux, use o AppImage novo. Ao abrir a versão nova, ela
+encerra a antiga que ainda estiver aberta e assume o lugar.
+
+**Desinstalar:** pela bandeja (**Desinstalar Meu Mangá…**) ou no fim das
+**Configurações**. Os dois pedem confirmação, encerram o app e apagam o
+programa, o histórico, as configurações e a sessão salva. Os mangás baixados
+**não** são apagados. No Windows instalado pelo assistente, o app também sai de
+"Aplicativos instalados".
 
 ### 2. Configurações
 

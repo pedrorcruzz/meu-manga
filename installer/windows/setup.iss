@@ -26,6 +26,8 @@
 #endif
 
 #define AppName "Meu Mangá"
+; o mesmo GUID do AppId (lá com a chave dobrada, que o Inno exige)
+#define AppGuid "{C57B6917-4309-4B9A-906A-B22B90284916}"
 #define AppExe "MeuManga.exe"
 #define AppURL "https://github.com/pedrorcruzz/meu-manga"
 
@@ -86,6 +88,8 @@ brazilianportuguese.FinishedLabel=O {#AppName} foi instalado. Ele abre no navega
 brazilianportuguese.DesktopIcon=Criar atalho na Área de &Trabalho
 brazilianportuguese.ShortcutsGroup=Atalhos:
 brazilianportuguese.Launch=Abrir o {#AppName} agora
+brazilianportuguese.AlreadyInstalled=O {#AppName} %1 já está instalado neste computador.%n%nInstalar o {#AppName} {#AppVersion} por cima? O histórico, as configurações e a sessão salva são mantidos.
+brazilianportuguese.SameInstalled=O {#AppName} {#AppVersion} já está instalado neste computador.%n%nInstalar de novo por cima? O histórico, as configurações e a sessão salva são mantidos.
 brazilianportuguese.DeleteData=Apagar também o histórico de downloads, as configurações e a sessão salva?%n%nOs mangás que você baixou NÃO serão apagados.
 
 [Tasks]
@@ -120,6 +124,35 @@ begin
   ExtractTemporaryFile('{#AppExe}');
   Exec(ExpandConstant('{tmp}\{#AppExe}'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+// InstalledVersion lê a versão já instalada (a mesma entrada que o Windows
+// mostra em "Aplicativos instalados"), ou '' se não houver.
+function InstalledVersion(): String;
+var
+  Key: String;
+begin
+  Result := '';
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppGuid}_is1';
+  if not RegQueryStringValue(HKCU, Key, 'DisplayVersion', Result) then
+    RegQueryStringValue(HKLM, Key, 'DisplayVersion', Result);
+end;
+
+// InitializeSetup: se já tem uma versão instalada, avisa qual é e pergunta se
+// pode sobrescrever. "Não" fecha o instalador sem mexer em nada.
+function InitializeSetup(): Boolean;
+var
+  Old, Msg: String;
+begin
+  Result := True;
+  Old := InstalledVersion();
+  if (Old = '') or WizardSilent() then
+    exit;
+  if Old = '{#AppVersion}' then
+    Msg := CustomMessage('SameInstalled')
+  else
+    Msg := FmtMessage(CustomMessage('AlreadyInstalled'), [Old]);
+  Result := MsgBox(Msg, mbConfirmation, MB_YESNO) = IDYES;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

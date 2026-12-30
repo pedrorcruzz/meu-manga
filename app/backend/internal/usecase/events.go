@@ -8,9 +8,10 @@ import (
 
 // EventBus is a simple in-memory fan-out of download events to SSE subscribers.
 type EventBus struct {
-	mu   sync.RWMutex
-	subs map[int]chan domain.Event
-	next int
+	mu     sync.RWMutex
+	subs   map[int]chan domain.Event
+	next   int
+	closed bool
 }
 
 // NewEventBus builds an empty bus.
@@ -25,6 +26,10 @@ func (b *EventBus) Subscribe() (<-chan domain.Event, func()) {
 	id := b.next
 	b.next++
 	ch := make(chan domain.Event, 64)
+	if b.closed {
+		close(ch)
+		return ch, func() {}
+	}
 	b.subs[id] = ch
 	return ch, func() {
 		b.mu.Lock()
@@ -45,5 +50,20 @@ func (b *EventBus) Publish(e domain.Event) {
 		case ch <- e:
 		default: // não bloqueia se o consumidor estiver lento
 		}
+	}
+}
+
+// Close encerra todos os assinantes (os streams SSE terminam, e o servidor não
+// fica esperando por eles ao desligar). Publish depois disso não faz nada.
+func (b *EventBus) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	b.closed = true
+	for id, ch := range b.subs {
+		close(ch)
+		delete(b.subs, id)
 	}
 }

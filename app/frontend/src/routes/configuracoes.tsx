@@ -1,5 +1,5 @@
-// Configurações — conectores (fontes ligadas/desligadas) e o ritmo
-// anti-bloqueio dos downloads. O Sakura
+// Configurações — conectores (fontes ligadas/desligadas), o ritmo
+// anti-bloqueio dos downloads e, no fim, a versão e o "Desinstalar". O Sakura
 // bloqueia por "atividade incomum" quando recebe muitos capítulos seguidos; o
 // app baixa 1 capítulo por vez, com intervalo, em lotes com pausa longa. Os
 // valores ficam no SQLite (sobrevivem a fechar o app) e valem a partir do
@@ -22,6 +22,7 @@ import {
   Turtle,
 } from "lucide-react";
 import { api, type Connector, type PacingDTO } from "~/api/client";
+import { AboutSection } from "~/components/AboutSection";
 import { HelpButton } from "~/components/HelpButton";
 import {
   DEFAULT_PACING,
@@ -306,6 +307,8 @@ function ConfiguracoesPage() {
           </button>
         </div>
       </section>
+
+      <AboutSection />
     </div>
   );
 }

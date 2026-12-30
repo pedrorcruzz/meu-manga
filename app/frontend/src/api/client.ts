@@ -52,6 +52,15 @@ export interface BlockInfo {
   message: string
 }
 
+/** Versão rodando e, se houver, a última release publicada no GitHub. */
+export interface UpdateInfo {
+  current: string
+  latest?: string
+  available: boolean
+  /** Página da release nova (ou a lista de versões). */
+  url: string
+}
+
 export interface Health {
   status: string
   version?: string
@@ -229,6 +238,10 @@ export type DownloadEventType =
   | 'job_done'
   | 'error'
   | 'pause'
+  /** O app está encerrando (Encerrar da UI ou da bandeja). */
+  | 'app_quit'
+  /** O app está sendo desinstalado. */
+  | 'app_uninstall'
 
 export interface DownloadEvent {
   type: DownloadEventType
@@ -819,6 +832,20 @@ export const api = {
         body: JSON.stringify({ path, ...b }),
       }),
   }),
+  /** Versão do app e aviso de versão nova (última release do GitHub). */
+  update: () => req<UpdateInfo>('/update'),
+  /** Encerra e desinstala o app (apaga a pasta do app; os mangás ficam).
+   *  Como no quit, a conexão pode cair no meio: o servidor está saindo. */
+  uninstall: async (): Promise<void> => {
+    try {
+      await fetch(`${API_BASE}/api/uninstall`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+      })
+    } catch {
+      // esperado: o servidor encerrou
+    }
+  },
   /** Encerra o app (backend + bandeja). Falhas de rede são esperadas - o
    *  servidor encerra a si mesmo no meio da resposta. */
   quit: async (): Promise<void> => {
