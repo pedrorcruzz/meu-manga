@@ -8,6 +8,17 @@
   Baixador local de mangás em português e inglês, com interface web. Busque, monte volumes e baixe direto no seu computador.
 </p>
 
+> [!WARNING]
+> **Sem versão para baixar no momento.**
+>
+> **O problema:** o conector antigo (Sakura Mangás) parou de funcionar, porque o site
+> passou a cifrar as páginas, e foi removido. Os conectores atuais funcionam, mas o
+> catálogo ficou pequeno: só 5 obras.
+>
+> **O que está sendo feito:** estamos pesquisando os melhores conectores, em PT-BR e
+> EN. A próxima versão sai quando o catálogo estiver melhor. Até lá, dá para
+> [rodar pelo código](#4-para-desenvolvedores).
+
 <p align="center">
   <img alt="Brasil" src="https://flagcdn.com/br.svg" width="60" />
 </p>
@@ -69,6 +80,9 @@ e fica no ícone da bandeja até você sair.
   AppImage no Linux, com ícone na bandeja para abrir e sair.
 
 ### 1. Download (recomendado)
+
+> Nenhuma versão está publicada agora (veja o aviso no topo). As instruções abaixo valem
+> para a próxima.
 
 Baixe a versão do seu sistema na página de
 <a href="https://github.com/pedrorcruzz/meu-manga/releases/latest" target="_blank" rel="noreferrer"><strong>Releases</strong></a>.
