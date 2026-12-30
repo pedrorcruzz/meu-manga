@@ -23,7 +23,7 @@ import (
 func runTray(a *app.App, shutdown func()) {
 	icons := statusIcons()
 	onReady := func() {
-		setIcon(icons, trayicon.Pending) // até a 1ª checagem
+		setIcon(icons, trayicon.OK) // até a 1ª checagem
 		systray.SetTooltip("Meu Mangá — " + a.URL)
 
 		// cabeçalho (só leitura): nome + versão e a linha de status com a bolinha
@@ -34,7 +34,7 @@ func runTray(a *app.App, shutdown func()) {
 		releaseURL := updates.ReleasesURL
 		status := systray.AddMenuItem("Verificando…", "Estado do Meu Mangá")
 		status.Disable()
-		setStatusDot(status, trayicon.Pending)
+		setStatusDot(status, trayicon.OK)
 		systray.AddSeparator()
 		open := systray.AddMenuItem("Abrir Meu Mangá", "Abre o app no navegador")
 		setMenuIcon(open, glyph("open"))
@@ -61,7 +61,7 @@ func runTray(a *app.App, shutdown func()) {
 			systray.SetOnTapped(func() { _ = opener.Open(a.URL) })
 		}
 
-		// bolinha: verde = ok, amarelo = Cloudflare pendente, vermelho = erro
+		// bolinha: verde = ok, vermelho = site pediu para esperar
 		go func() {
 			last := trayicon.State(-1)
 			tick := time.NewTicker(10 * time.Second)
@@ -164,7 +164,7 @@ func flash(item *systray.MenuItem, text string) {
 // macOS/Linux, ICO no Windows). Se falhar, cai no ícone sem bolinha.
 func statusIcons() map[trayicon.State][]byte {
 	out := map[trayicon.State][]byte{}
-	for _, st := range []trayicon.State{trayicon.OK, trayicon.Pending, trayicon.Error} {
+	for _, st := range []trayicon.State{trayicon.OK, trayicon.Error} {
 		b, err := trayicon.WithDot(assets.TrayPNG, st)
 		if err == nil && runtime.GOOS == "windows" {
 			b, err = trayicon.ToICO(b)

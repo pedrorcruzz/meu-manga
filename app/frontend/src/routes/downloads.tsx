@@ -32,7 +32,6 @@ import {
 } from 'lucide-react'
 import {
   api,
-  NoSessionError,
   type ChapterTask,
   type DownloadRequest,
   type JobStatus,
@@ -47,7 +46,7 @@ import { PageGallery } from '~/components/PageGallery'
 import { SortMenu } from '~/components/SortMenu'
 import { Dropdown } from '~/components/Dropdown'
 import { VolumeEditor } from '~/components/VolumeEditor'
-import { useSessionContext } from '~/context/session'
+import { useBlock } from '~/context/status'
 import { useAsync } from '~/hooks/useAsync'
 import { useIncremental } from '~/hooks/useIncremental'
 import { pacingNotice, usePacing } from '~/lib/pacing'
@@ -118,9 +117,9 @@ export const Route = createFileRoute('/downloads')({
 })
 
 function DownloadsPage() {
-  const { refresh: refreshSession } = useSessionContext()
-
   const [listTick, setListTick] = useState(0)
+  // erro de uma ação (baixar, refazer, cancelar)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [progressMap, setProgressMap] = useState<LiveProgress>({})
   const [filter, setFilter] = useState<FilterMode>('all')
   // Popup de confirmação da própria interface (substitui window.confirm).
@@ -175,7 +174,7 @@ function DownloadsPage() {
     )
   }
 
-  const { data, error, rawError } = useAsync(() => api.listJobs(), [listTick])
+  const { data, error } = useAsync(() => api.listJobs(), [listTick])
 
   useDownloadEvents((e) => {
     // encerrar/desinstalar: quem cuida é o AppLifecycle (fecha a aba)
@@ -196,12 +195,6 @@ function DownloadsPage() {
       setListTick((t) => t + 1)
     }
   })
-
-  const isSessionError = rawError instanceof NoSessionError
-
-  useEffect(() => {
-    if (isSessionError) refreshSession()
-  }, [isSessionError, refreshSession])
 
   const list = data ?? []
 
@@ -265,7 +258,7 @@ function DownloadsPage() {
     try {
       await api.cancelJob(id)
     } catch (err) {
-      if (err instanceof NoSessionError) refreshSession()
+      setActionError(err instanceof Error ? err.message : String(err))
     }
     setListTick((t) => t + 1)
   }
@@ -277,7 +270,7 @@ function DownloadsPage() {
     try {
       await api.retryJob(id, opts)
     } catch (err) {
-      if (err instanceof NoSessionError) refreshSession()
+      setActionError(err instanceof Error ? err.message : String(err))
     }
     setListTick((t) => t + 1)
   }
@@ -306,7 +299,6 @@ function DownloadsPage() {
     })
   }
 
-  const failedJobs = list.filter((j) => j.status === 'failed')
   // downloads finalizados mas incompletos (faltam capítulos para refazer)
   const incompleteJobs = list.filter(
     (j) =>
@@ -345,7 +337,7 @@ function DownloadsPage() {
 
   // Inicia o download dos volumes escolhidos. Um único job (sequencial) por
   // clique - baixar "todos" NÃO dispara vários jobs em paralelo, para não ser
-  // agressivo com o site e evitar o bloqueio por "atividade incomum".
+  // agressivo com o site.
   async function startVolumes(vols: VolumeInput[]) {
     if (!pending || vols.length === 0 || staging) return
     setStaging(true)
@@ -367,7 +359,7 @@ function DownloadsPage() {
         return next
       })
     } catch (err) {
-      if (err instanceof NoSessionError) refreshSession()
+      setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setStaging(false)
       setListTick((t) => t + 1)
@@ -399,17 +391,24 @@ function DownloadsPage() {
       {/* Pasta de downloads */}
       <DownloadFolderSection />
 
+      {actionError && (
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-red-900/40 bg-red-950/30 px-4 py-3 text-sm text-red-400">
+          {actionError}
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Fechar aviso"
+            className="shrink-0 hover:text-red-200"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {error ? (
-        isSessionError ? (
-          <div className="rounded-xl border border-amber-800/40 bg-amber-950/30 px-4 py-3 font-mono text-sm text-amber-300">
-            Sessão Cloudflare inválida - resolva o desafio no Navegador (veja o
-            aviso acima).
-          </div>
-        ) : (
-          <div className="rounded-xl border border-red-900/40 bg-red-950/30 px-4 py-3 font-mono text-sm text-red-400">
-            {error}
-          </div>
-        )
+        <div className="rounded-xl border border-red-900/40 bg-red-950/30 px-4 py-3 font-mono text-sm text-red-400">
+          {error}
+        </div>
       ) : list.length === 0 ? (
         <EmptyState />
       ) : (
@@ -424,23 +423,13 @@ function DownloadsPage() {
             onClear={() => void clearHistory()}
           />
 
-          {/* Por que demora: ritmo calmo para não tomar bloqueio */}
+          {/* Por que demora: ritmo calmo com os sites */}
           {activeCount > 0 && <PaceNote />}
 
           {/* Aviso: downloads incompletos que dá para refazer sem perder nada */}
           {incompleteJobs.length > 0 && (
             <IncompleteNotice count={incompleteJobs.length} />
           )}
-
-          {/* Alertas de captcha do leitor */}
-          {failedJobs.map((job) => (
-            <CaptchaJobAlert
-              key={`captcha-${job.jobId}`}
-              jobId={job.jobId}
-              title={job.title}
-              listTick={listTick}
-            />
-          ))}
 
           {/* Lista de mangás (cada um agrupa seus volumes) - scroll interno;
               no desktop preenche a coluna, no mobile mantém o teto de 60vh. */}
@@ -774,7 +763,7 @@ function PendingVolumesPanel({
             <span className="font-semibold text-emerald-200">Recomendado:</span>{' '}
             um volume por vez, com{' '}
             <span className="font-semibold text-emerald-100">15–20 min</span> de
-            intervalo — evita bloqueio por “atividade incomum”. Mesmo clicando
+            intervalo. Mesmo clicando
             em vários, o app baixa 1 capítulo por vez, com intervalo e pausa a
             cada lote.
           </span>
@@ -792,10 +781,10 @@ function PendingVolumesPanel({
               <span className="font-semibold text-amber-100">
                 todos os {pending.volumes.length} volumes
               </span>{' '}
-              de uma vez. Vai demorar: {pacingNotice(pendingChapterCount, pacing)} Se
-              mesmo assim o site bloquear, o download{' '}
+              de uma vez. Vai demorar: {pacingNotice(pending.volumes.flatMap((v) => v.chapters), pacing)} Se o
+              site pedir para esperar, o download{' '}
               <span className="font-semibold text-amber-100">não para</span>:
-              aguarda a liberação e continua sozinho.
+              aguarda e continua sozinho.
             </span>
           </p>
           <button
@@ -1099,9 +1088,8 @@ function PaceNote() {
         <span className="font-semibold text-sky-200">
           Baixando com calma, de propósito.
         </span>{' '}
-        Vamos um capítulo por vez, com pausas, para não disparar o bloqueio do
-        site ("atividade incomum na rede"). Pode demorar mais que o normal, mas
-        assim é bem mais seguro - e se o site bloquear mesmo assim, o download{' '}
+        Vamos um capítulo por vez, com pausas, para não sobrecarregar os sites
+        dos autores. Se um deles pedir para esperar, o download{' '}
         <span className="font-semibold text-sky-200">
           espera e retoma sozinho
         </span>{' '}
@@ -1127,7 +1115,7 @@ function IncompleteNotice({ count }: { count: number }) {
           {count !== 1 ? 's' : ''}
         </p>
         <p className="text-xs leading-relaxed text-amber-200/70">
-          Alguns capítulos não terminaram (bloqueio do site, sessão ou rede). O
+          Alguns capítulos não terminaram (site ou rede). O
           que já baixou está salvo no disco. Use{' '}
           <span className="font-semibold">Refazer o que faltou</span> no card
           para baixar só os capítulos restantes - sem repetir os concluídos.
@@ -1269,135 +1257,6 @@ function DownloadFolderSection() {
         </Link>
         .
       </p>
-    </div>
-  )
-}
-
-// ── Alerta de captcha do leitor ───────────────────────────────────────────────
-
-function CaptchaJobAlert({
-  jobId,
-  title,
-  listTick,
-}: {
-  jobId: string
-  title: string
-  listTick: number
-}) {
-  const { data } = useAsync(() => api.getJob(jobId), [jobId, listTick])
-  if (!data) return null
-
-  const captchaTasks = data.tasks.filter(
-    (t) =>
-      t.status === 'failed' &&
-      typeof t.error === 'string' &&
-      t.error.startsWith('captcha do leitor'),
-  )
-  if (captchaTasks.length === 0) return null
-
-  return <CaptchaJobAlertView title={title} captchaTasks={captchaTasks} />
-}
-
-// View compacta e recolhível do alerta de captcha. Antes listava TODOS os
-// capítulos que falharam de uma vez: quando o captcha derruba dezenas/centenas
-// de capítulos, essa lista virava uma parede que empurrava e tampava os botões
-// "Refazer o que faltou" dos volumes. Agora fica recolhida por padrão e, quando
-// aberta, a lista tem altura limitada com scroll - basta UM link para resolver.
-function CaptchaJobAlertView({
-  title,
-  captchaTasks,
-}: {
-  title: string
-  captchaTasks: ChapterTask[]
-}) {
-  const [open, setOpen] = useState(false)
-  const first = captchaTasks[0]
-
-  return (
-    <div className="rounded-xl border border-amber-700/30 bg-amber-950/20 p-3">
-      <div className="flex items-start gap-2.5">
-        <AlertTriangle
-          size={14}
-          className="mt-0.5 shrink-0 text-amber-400"
-          aria-hidden="true"
-        />
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-mono text-xs font-semibold uppercase tracking-wide text-amber-300">
-            Captcha do leitor - {title}
-          </p>
-          <p className="text-xs leading-relaxed text-amber-200/70">
-            O leitor tem seu próprio anti-bot. Abra{' '}
-            <span className="font-semibold text-amber-200">
-              um capítulo qualquer
-            </span>{' '}
-            no Navegador, passe pelo captcha e{' '}
-            <span className="font-semibold text-amber-200">volte aqui</span>.
-            Depois use{' '}
-            <span className="font-semibold text-amber-200">
-              Refazer o que faltou
-            </span>{' '}
-            - ele repega todos de uma vez.
-          </p>
-          {/* Atalho: um único link basta para resolver o captcha */}
-          {first && (
-            <a
-              href={first.chapter.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-amber-200 underline underline-offset-2 hover:text-amber-100"
-            >
-              Abrir Cap. {first.chapter.number} e resolver
-            </a>
-          )}
-        </div>
-      </div>
-
-      {/* Lista completa recolhida por padrão - não tampa mais os botões */}
-      {captchaTasks.length > 1 && (
-        <div className="mt-2 pl-6">
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className="flex items-center gap-1 font-mono text-[11px] text-amber-400/70 transition-colors hover:text-amber-300"
-          >
-            {open ? (
-              <ChevronUp size={12} aria-hidden="true" />
-            ) : (
-              <ChevronDown size={12} aria-hidden="true" />
-            )}
-            {open
-              ? 'Esconder capítulos'
-              : `Ver os ${captchaTasks.length} capítulos que falharam`}
-          </button>
-          {open && (
-            <ul className="retro-scroll mt-1.5 max-h-32 space-y-1 overflow-y-auto pr-1">
-              {captchaTasks.map((task) => (
-                <li
-                  key={task.chapter.id}
-                  className="font-mono text-xs text-amber-300"
-                >
-                  <a
-                    href={task.chapter.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline underline-offset-2 hover:text-amber-100"
-                  >
-                    Cap. {task.chapter.number}
-                  </a>
-                  {task.chapter.title &&
-                    task.chapter.title !== task.chapter.number && (
-                      <span className="text-amber-400/60">
-                        {' '}
-                        - {task.chapter.title}
-                      </span>
-                    )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -1775,7 +1634,7 @@ function taskRange(tasks: ChapterTask[]): string {
 }
 
 /**
- * Contagem regressiva da pausa anti-bloqueio (intervalo entre capítulos ou
+ * Contagem regressiva da pausa (intervalo entre capítulos ou
  * pausa entre lotes). Some sozinha quando o próximo capítulo começa.
  */
 function PauseBadge({ until, reason }: { until: string; reason: string }) {
@@ -1810,7 +1669,7 @@ function JobCard({
   onRefresh,
 }: JobCardProps) {
   const [expanded, setExpanded] = useState(false)
-  const { block } = useSessionContext()
+  const block = useBlock()
   // Adaptador estável do editor "Consertar volumes" para este download.
   const jobEditor = useMemo(() => api.jobEditor(job.jobId), [job.jobId])
 
@@ -1854,9 +1713,19 @@ function JobCard({
     return diskCoversFromTree(jobTree, job.jobId, listTick)[volNums[0]] ?? null
   }, [jobTree, job.jobId, volNums, listTick])
 
+  // Conta também as páginas do capítulo em curso: um volume de 400 MB é um
+  // capítulo só, e sem isso ficaria em 0% até terminar.
+  const partial = (detail?.tasks ?? []).reduce((sum, t) => {
+    if (t.status === 'completed') return sum
+    const live = jobProgress[t.chapter.number] ?? t
+    return sum + (live.totalPages > 0 ? live.page / live.totalPages : 0)
+  }, 0)
   const pct =
     job.totalChapters > 0
-      ? (job.completedChapters / job.totalChapters) * 100
+      ? Math.min(
+          100,
+          ((job.completedChapters + partial) / job.totalChapters) * 100,
+        )
       : 0
   const active = job.status === 'running' || job.status === 'queued'
   const missing = job.totalChapters - job.completedChapters

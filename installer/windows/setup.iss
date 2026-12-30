@@ -1,8 +1,8 @@
 ; Instalador do Meu Mangá para Windows 10/11 (Inno Setup 6)
 ;
 ; Instala só para o usuário (sem pedir administrador) na pasta do app,
-; %LOCALAPPDATA%\MeuManga, a mesma onde ficam o banco (SQLite), o log e a
-; sessão. Gerado pelo scripts/package.sh; variáveis via /D:
+; %LOCALAPPDATA%\MeuManga, a mesma onde ficam o banco (SQLite) e o
+; log. Gerado pelo scripts/package.sh; variáveis via /D:
 ;   AppVersion    — ex.: 0.2.7 (ou 0.0.0-ci)
 ;   AppNumVersion — só números, para os metadados do .exe (ex.: 0.2.7)
 ;   BinaryPath — o MeuManga.exe compilado
@@ -46,7 +46,7 @@ VersionInfoProductName={#AppName}
 VersionInfoDescription=Instalador do {#AppName}
 VersionInfoCompany=Pedro Rosa
 
-; pasta do app = pasta de dados (programa, banco, log e sessão juntos)
+; pasta do app = pasta de dados (programa, banco e log juntos)
 DefaultDirName={localappdata}\MeuManga
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -88,9 +88,9 @@ brazilianportuguese.FinishedLabel=O {#AppName} foi instalado. Ele abre no navega
 brazilianportuguese.DesktopIcon=Criar atalho na Área de &Trabalho
 brazilianportuguese.ShortcutsGroup=Atalhos:
 brazilianportuguese.Launch=Abrir o {#AppName} agora
-brazilianportuguese.AlreadyInstalled=O {#AppName} %1 já está instalado neste computador.%n%nInstalar o {#AppName} {#AppVersion} por cima? O histórico, as configurações e a sessão salva são mantidos.
-brazilianportuguese.SameInstalled=O {#AppName} {#AppVersion} já está instalado neste computador.%n%nInstalar de novo por cima? O histórico, as configurações e a sessão salva são mantidos.
-brazilianportuguese.DeleteData=Apagar também o histórico de downloads, as configurações e a sessão salva?%n%nOs mangás que você baixou NÃO serão apagados.
+brazilianportuguese.AlreadyInstalled=O {#AppName} %1 já está instalado neste computador.%n%nInstalar o {#AppName} {#AppVersion} por cima? O histórico e as configurações são mantidos.
+brazilianportuguese.SameInstalled=O {#AppName} {#AppVersion} já está instalado neste computador.%n%nInstalar de novo por cima? O histórico e as configurações são mantidos.
+brazilianportuguese.DeleteData=Apagar também o histórico de downloads e as configurações?%n%nOs mangás que você baixou NÃO serão apagados.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:ShortcutsGroup}"

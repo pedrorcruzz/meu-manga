@@ -48,18 +48,18 @@ function nextVolId(): string {
  * Extrai o número inteiro de um rótulo como "Volume 15" → 15.
  * Retorna null se não encontrar dígitos.
  */
-function parseSakuraVolumeNumber(label: string): number | null {
+function parseSourceVolumeNumber(label: string): number | null {
   const m = label.match(/\d+/)
   return m ? parseInt(m[0], 10) : null
 }
 
 /**
- * Agrupa capítulos pelo campo `volume` retornado pelo Sakura e gera volumes.
+ * Agrupa capítulos pelo campo `volume` retornado pela fonte e gera volumes.
  * - Preserva a ordem de aparecimento dos grupos.
  * - Ordena capítulos numericamente dentro de cada grupo.
  * - Capítulos com `volume === ""` são ignorados.
  */
-function buildSakuraVolumes(
+function buildSourceVolumes(
   chapters: Chapter[],
   fmt: VolumeNameFormat,
 ): Volume[] {
@@ -81,7 +81,7 @@ function buildSakuraVolumes(
     const sorted = [...chaps].sort(
       (a, b) => parseFloat(a.number) - parseFloat(b.number),
     )
-    const num = parseSakuraVolumeNumber(label)
+    const num = parseSourceVolumeNumber(label)
     const name = num !== null ? formatVolumeName(num, fmt) : label
     return {
       id: nextVolId(),
@@ -158,7 +158,7 @@ export function VolumeBuilder({
   const [jumpQuery, setJumpQuery] = useState('')
 
   // ── Success animation state ──────────────────────────────────────────────────
-  const [sakuraSuccess, setSakuraSuccess] = useState(false)
+  const [sourceSuccess, setSourceSuccess] = useState(false)
 
   // ── Persistência da montagem (sobrevive a fechar o app) ──────────────────────
   // Só salvamos depois de tentar carregar a montagem existente, para não
@@ -270,7 +270,7 @@ export function VolumeBuilder({
    * Vira o novo baseline.
    */
   function resetToSmart() {
-    const smart = buildSakuraVolumes(chapters, nameFormat)
+    const smart = buildSourceVolumes(chapters, nameFormat)
     setVolumes(smart)
     setBaseline(smart.map((v) => ({ ...v, id: nextVolId() })))
     setCurrentVolIdx(0)
@@ -302,7 +302,7 @@ export function VolumeBuilder({
     [chapters, assignedIds],
   )
 
-  const hasSakuraVolumes = useMemo(
+  const hasSourceVolumes = useMemo(
     () => chapters.some((c) => c.volume),
     [chapters],
   )
@@ -376,14 +376,14 @@ export function VolumeBuilder({
    * sem volume (lançamentos recentes) para o usuário montar como quiser.
    */
   function openSmartPopup() {
-    const sakuraVols = buildSakuraVolumes(chapters, nameFormat)
+    const sourceVols = buildSourceVolumes(chapters, nameFormat)
     const inProposed = new Set(
-      sakuraVols.flatMap((v) => v.chapters.map((c) => c.id)),
+      sourceVols.flatMap((v) => v.chapters.map((c) => c.id)),
     )
     const leftover = chapters.filter((c) => !inProposed.has(c.id))
-    if (sakuraVols.length === 0 && leftover.length === 0) return
+    if (sourceVols.length === 0 && leftover.length === 0) return
     setPending({
-      volumes: sakuraVols,
+      volumes: sourceVols,
       leftover,
       title: 'Volume Inteligente',
     })
@@ -400,8 +400,8 @@ export function VolumeBuilder({
     setCurrentVolIdx(0)
     setTargetVolId(chosen[0]?.id ?? '')
     setLeftSelected(new Set())
-    setSakuraSuccess(true)
-    setTimeout(() => setSakuraSuccess(false), 700)
+    setSourceSuccess(true)
+    setTimeout(() => setSourceSuccess(false), 700)
   }
 
   // ── Gestão de volumes ────────────────────────────────────────────────────────
@@ -634,7 +634,7 @@ export function VolumeBuilder({
               type="button"
               onClick={openSmartPopup}
               disabled={chapters.length === 0}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-lg border border-violet-800/40 bg-violet-950/30 px-4 py-2.5 text-sm font-medium text-neutral-100 transition-colors hover:border-violet-700/50 hover:bg-violet-900/40 disabled:opacity-50${sakuraSuccess ? ' vol-success' : ''}`}
+              className={`flex flex-1 items-center justify-center gap-2 rounded-lg border border-violet-800/40 bg-violet-950/30 px-4 py-2.5 text-sm font-medium text-neutral-100 transition-colors hover:border-violet-700/50 hover:bg-violet-900/40 disabled:opacity-50${sourceSuccess ? ' vol-success' : ''}`}
             >
               <Zap size={15} className="text-white" aria-hidden="true" />
               Volume Inteligente
@@ -847,7 +847,7 @@ export function VolumeBuilder({
               </div>
               {/* Filtros de capítulos */}
               <div className="flex flex-wrap items-center gap-1">
-                {hasSakuraVolumes && (
+                {hasSourceVolumes && (
                   <>
                     <FilterChip
                       active={volFilter === 'with'}

@@ -1,5 +1,5 @@
 // Package trayicon desenha a bolinha de status sobre o ícone da bandeja
-// (verde = tudo ok, amarelo = Cloudflare pendente, vermelho = erro) e embala o
+// (verde = tudo ok, vermelho = erro) e embala o
 // resultado em PNG (macOS/Linux) ou ICO (Windows).
 package trayicon
 
@@ -17,17 +17,13 @@ import (
 type State int
 
 const (
-	OK      State = iota // rodando e Cloudflare ok
-	Pending              // verificação do Cloudflare pendente
-	Error                // erro (ex.: site bloqueou o acesso)
+	OK    State = iota // rodando
+	Error              // erro (ex.: site bloqueou o acesso)
 )
 
 // Color devolve a cor da bolinha de cada estado.
 func (s State) Color() color.RGBA {
-	switch s {
-	case Pending:
-		return color.RGBA{0xf5, 0x9e, 0x0b, 0xff} // amber-500
-	case Error:
+	if s == Error {
 		return color.RGBA{0xef, 0x44, 0x44, 0xff} // red-500
 	}
 	return color.RGBA{0x22, 0xc5, 0x5e, 0xff} // green-500

@@ -1,16 +1,15 @@
-// Configurações — conectores (fontes ligadas/desligadas), o ritmo
-// anti-bloqueio dos downloads e, no fim, a versão e o "Desinstalar". O Sakura
-// bloqueia por "atividade incomum" quando recebe muitos capítulos seguidos; o
-// app baixa 1 capítulo por vez, com intervalo, em lotes com pausa longa. Os
-// valores ficam no SQLite (sobrevivem a fechar o app) e valem a partir do
-// próximo capítulo, sem reiniciar.
+// Configurações — conectores (liga/desliga e idiomas de cada um), o ritmo dos
+// downloads e, no fim, a versão e o "Desinstalar". Tudo fica no SQLite
+// (sobrevive a fechar o app) e vale na hora, sem reiniciar.
 
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   Plug,
   Search,
@@ -23,7 +22,10 @@ import {
 } from "lucide-react";
 import { api, type Connector, type PacingDTO } from "~/api/client";
 import { AboutSection } from "~/components/AboutSection";
+import { FilterChip } from "~/components/FilterChip";
 import { HelpButton } from "~/components/HelpButton";
+import { LanguageBadge } from "~/components/LanguageBadge";
+import { LANG_IDS, LANGS, type Lang } from "~/lib/languages";
 import {
   DEFAULT_PACING,
   estimateSeconds,
@@ -97,7 +99,7 @@ function ConfiguracoesPage() {
   const parsed = fromForm(form);
   const dirty = parsed != null && saved != null && !same(parsed, saved);
   const isDefault = saved != null && same(saved, recommended);
-  // Mais agressivo que o recomendado = mais risco de bloqueio.
+  // Mais agressivo que o recomendado = mais risco de o site pedir para esperar.
   const risky =
     parsed != null &&
     (parsed.chapterDelayMs < recommended.chapterDelayMs ||
@@ -201,20 +203,19 @@ function ConfiguracoesPage() {
               )}
             </h2>
             <p className="text-xs leading-relaxed text-neutral-500">
-              O site bloqueia por “atividade incomum” quando recebe muitos
-              capítulos seguidos. O app baixa{" "}
+              Para não sobrecarregar os sites dos autores, o app baixa{" "}
               <span className="font-semibold text-neutral-300">
                 1 capítulo por vez
               </span>
-              , com intervalo, e faz uma pausa longa a cada lote. Vale para
+              , com intervalo, e faz uma pausa maior a cada lote. Vale para
               qualquer download, até vários clicados à mão.
             </p>
           </div>
           <HelpButton label="Como funciona o ritmo?" align="right">
             Depois de cada capítulo, o app espera o intervalo (+ até 50%
-            aleatório, para não parecer robô). A cada lote completo, espera a
-            pausa entre lotes. Se o site bloquear mesmo assim, o download espera
-            a liberação, continua sozinho e passa a ir mais devagar. As mudanças
+            aleatório). A cada lote completo, espera a pausa entre lotes. Se um
+            site pedir para esperar, o download aguarda, continua sozinho e
+            passa a ir mais devagar. As mudanças
             valem a partir do próximo capítulo, sem reiniciar.
           </HelpButton>
         </div>
@@ -259,8 +260,8 @@ function ConfiguracoesPage() {
               className="mt-0.5 shrink-0"
               aria-hidden="true"
             />
-            Mais rápido que o recomendado: aumenta a chance de o site bloquear
-            por “atividade incomum” (aí o download para até a liberação).
+            Mais rápido que o recomendado: aumenta a chance de o site pedir para
+            esperar (aí o download fica parado até a liberação).
           </p>
         )}
         {parsed == null && (
@@ -349,7 +350,7 @@ function Toggle({
 }
 
 /**
- * Conectores (fontes/sites). Desativado = some da busca e não aceita downloads
+ * Conectores (fontes/sites) e os idiomas de cada um. Desativado = some da busca e não aceita downloads
  * novos. Salvo no SQLite: continua desativado depois de fechar o app.
  */
 function ConnectorsSection() {
@@ -390,6 +391,16 @@ function ConnectorsSection() {
     );
   }, [list, query]);
 
+  /** "PT-BR + EN" mostra quem traz os dois; os outros, quem traz aquele. */
+  const [langFilter, setLangFilter] = useState<Lang | "both" | null>(null);
+  const shown = filtered.filter((c) =>
+    langFilter === null
+      ? true
+      : langFilter === "both"
+        ? c.languages.length > 1
+        : c.languages.includes(langFilter),
+  );
+
   const total = list?.length ?? 0;
   const active = list?.filter((c) => c.enabled).length ?? 0;
 
@@ -409,8 +420,9 @@ function ConnectorsSection() {
             </span>
           </h2>
           <p className="text-xs leading-relaxed text-neutral-500">
-            Os sites de onde o app busca e baixa. Desativado, o conector some da
-            busca e não aceita downloads novos.
+            De onde o app busca e baixa. Desligue o conector inteiro ou só um
+            idioma dele: o que está desligado some da busca e não aceita
+            downloads novos.
           </p>
         </div>
       </div>
@@ -465,42 +477,50 @@ function ConnectorsSection() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 font-mono text-[10px] text-neutral-500">
+          Trazem:
+        </span>
+        {LANG_IDS.map((l) => (
+          <FilterChip
+            key={l}
+            active={langFilter === l}
+            count={(list ?? []).filter((c) => c.languages.includes(l)).length}
+            onClick={() => setLangFilter((v) => (v === l ? null : l))}
+          >
+            {LANGS[l].short}
+          </FilterChip>
+        ))}
+        <FilterChip
+          active={langFilter === "both"}
+          count={(list ?? []).filter((c) => c.languages.length > 1).length}
+          onClick={() => setLangFilter((v) => (v === "both" ? null : "both"))}
+        >
+          Os dois
+        </FilterChip>
+      </div>
+
       {list == null && !error ? (
         <p className="flex items-center gap-1.5 font-mono text-xs text-neutral-500">
           <Loader2 size={12} className="animate-spin" aria-hidden="true" />
           carregando…
         </p>
-      ) : filtered.length === 0 ? (
+      ) : shown.length === 0 ? (
         <p className="py-4 text-center font-mono text-xs text-neutral-600">
           Nenhum conector encontrado.
         </p>
       ) : (
-        <ul className="divide-y divide-neutral-800/70 overflow-hidden rounded-lg border border-neutral-800">
-          {filtered.map((c) => (
-            <li
+        <ul className="space-y-2">
+          {shown.map((c) => (
+            <ConnectorCard
               key={c.id}
-              className="flex items-center gap-3 bg-neutral-950/40 px-3 py-2.5"
-            >
-              <div className="min-w-0 flex-1">
-                <p
-                  className={`truncate text-sm ${c.enabled ? "text-neutral-100" : "text-neutral-500"}`}
-                >
-                  {c.name}
-                </p>
-                <p className="font-mono text-[10px] text-neutral-600">{c.id}</p>
-              </div>
-              <span
-                className={`font-mono text-[10px] ${c.enabled ? "text-emerald-400/80" : "text-neutral-600"}`}
-              >
-                {c.enabled ? "ativo" : "desativado"}
-              </span>
-              <Toggle
-                on={c.enabled}
-                disabled={busy}
-                label={`${c.enabled ? "Desativar" : "Ativar"} ${c.name}`}
-                onChange={(on) => void run(() => api.setConnector(c.id, on))}
-              />
-            </li>
+              connector={c}
+              busy={busy}
+              onToggle={(on) => void run(() => api.setConnector(c.id, on))}
+              onLanguage={(l, on) =>
+                void run(() => api.setConnectorLanguage(c.id, l, on))
+              }
+            />
           ))}
         </ul>
       )}
@@ -515,5 +535,98 @@ function ConnectorsSection() {
         </p>
       )}
     </section>
+  );
+}
+
+function ConnectorCard({
+  connector: c,
+  busy,
+  onToggle,
+  onLanguage,
+}: {
+  connector: Connector;
+  busy: boolean;
+  onToggle: (on: boolean) => void;
+  onLanguage: (lang: Lang, on: boolean) => void;
+}) {
+  const single = c.languages.length === 1;
+  return (
+    <li
+      className={`space-y-3 rounded-lg border p-3 transition-colors ${
+        c.enabled
+          ? "border-neutral-700/80 bg-neutral-950/50"
+          : "border-neutral-800/60 bg-neutral-950/20"
+      }`}
+    >
+      <div className="flex items-start gap-3">
+        <div className={`min-w-0 flex-1 ${c.enabled ? "" : "opacity-50"}`}>
+          <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-100">
+            {c.name}
+            <a
+              href={c.homepage}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Abrir o site de ${c.name}`}
+              className="text-neutral-600 transition-colors hover:text-neutral-300"
+            >
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed text-neutral-500">
+            {c.description}
+          </p>
+        </div>
+        <Toggle
+          on={c.enabled}
+          disabled={busy}
+          label={`${c.enabled ? "Desativar" : "Ativar"} ${c.name}`}
+          onChange={onToggle}
+        />
+      </div>
+
+      <div
+        className={`flex flex-wrap items-center gap-2 ${c.enabled ? "" : "opacity-40"}`}
+      >
+        <span className="font-mono text-[10px] text-neutral-500">
+          {single ? "Só em" : "Traz os dois idiomas:"}
+        </span>
+        {c.languages.map((l) => {
+          const on = c.enabledLanguages.includes(l);
+          if (single) return <LanguageBadge key={l} lang={l} />;
+          // o último idioma ligado não desliga: para isso, desative o conector
+          const last = on && c.enabledLanguages.length === 1;
+          return (
+            <button
+              key={l}
+              type="button"
+              role="switch"
+              aria-checked={on}
+              aria-label={`${LANGS[l].name} em ${c.name}`}
+              disabled={busy || !c.enabled || last}
+              title={
+                last
+                  ? "É o único idioma ligado. Para não usar nenhum, desative o conector."
+                  : on
+                    ? `Desligar ${LANGS[l].name}`
+                    : `Ligar ${LANGS[l].name}`
+              }
+              onClick={() => onLanguage(l, !on)}
+              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                on
+                  ? LANGS[l].badge
+                  : "border-neutral-800 bg-transparent text-neutral-600 line-through hover:border-neutral-600 hover:text-neutral-400"
+              }`}
+            >
+              {on ? (
+                <Check size={11} aria-hidden="true" />
+              ) : (
+                <X size={11} aria-hidden="true" />
+              )}
+              {LANGS[l].short}
+            </button>
+          );
+        })}
+      </div>
+    </li>
   );
 }

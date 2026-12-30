@@ -19,7 +19,7 @@ func basePNG(t *testing.T) []byte {
 }
 
 func TestWithDotPaintsStateColor(t *testing.T) {
-	for _, s := range []State{OK, Pending, Error} {
+	for _, s := range []State{OK, Error} {
 		out, err := WithDot(basePNG(t), s)
 		if err != nil {
 			t.Fatal(err)

@@ -1,110 +1,95 @@
+// Início: busca + catálogo dos conectores ativos, com filtro de idioma. Sem
+// busca, mostra o catálogo inteiro.
+
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Eye, Heart, Loader2, Search, Star } from 'lucide-react'
-import { api, NoSessionError, type SearchResult } from '~/api/client'
-import { useSessionContext } from '~/context/session'
+import { useEffect, useRef, useState } from 'react'
+import { BookOpen, ChevronRight, FileUp, Loader2, Search, X } from 'lucide-react'
+import { api, type SearchResult } from '~/api/client'
+import { LanguageBadge } from '~/components/LanguageBadge'
+import { LANG_IDS, LANGS, type Lang } from '~/lib/languages'
+import { thumbSrc } from '~/utils/img'
 
 export const Route = createFileRoute('/')({
   component: SearchPage,
 })
 
-const MIN_QUERY = 2
-const DEBOUNCE_MS = 450
+const DEBOUNCE_MS = 250
+const LANG_KEY = 'meu-manga:idioma'
+
+type LangFilter = Lang | 'all'
+
+function loadLang(): LangFilter {
+  if (typeof window === 'undefined') return 'all'
+  const v = window.localStorage.getItem(LANG_KEY)
+  return LANG_IDS.includes(v as Lang) ? (v as Lang) : 'all'
+}
 
 function SearchPage() {
-  const { refresh: refreshSession } = useSessionContext()
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SearchResult[]>([])
-  const [loading, setLoading] = useState(false)
+  const [lang, setLang] = useState<LangFilter>('all')
+  const [results, setResults] = useState<SearchResult[] | null>(null)
+  const [loading, setLoading] = useState(true)
+  // conectores que falharam nesta busca (os outros continuam aparecendo)
+  const [failed, setFailed] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [isSessionError, setIsSessionError] = useState(false)
-  const [open, setOpen] = useState(false)
-  // nenhum conector ativo: a busca não tem onde procurar
   const [noSources, setNoSources] = useState(false)
+  const first = useRef(true)
 
-  // cache por termo (normalizado) - evita re-buscar o que já foi digitado
-  const cache = useRef(new Map<string, SearchResult[]>())
-  // id da última requisição - descarta respostas obsoletas
-  const reqId = useRef(0)
+  // lido depois de montar: o HTML inicial é estático
+  useEffect(() => setLang(loadLang()), [])
 
-  const runSearch = useCallback(
-    async (raw: string) => {
-      const q = raw.trim()
-      if (q.length < MIN_QUERY) {
-        setResults([])
-        setLoading(false)
-        return
-      }
-      const key = q.toLowerCase()
-      const cached = cache.current.get(key)
-      if (cached) {
-        setResults(cached)
-        setLoading(false)
-        setError(null)
-        return
-      }
-      const id = ++reqId.current
+  function pickLang(l: LangFilter) {
+    setLang(l)
+    window.localStorage.setItem(LANG_KEY, l)
+  }
+
+  useEffect(() => {
+    let alive = true // descarta resposta de uma busca antiga
+    const run = async () => {
       setLoading(true)
       setError(null)
-      setIsSessionError(false)
       try {
-        // busca em todos os conectores ativos (Configurações → Conectores)
         const sources = await api.sources()
-        if (id !== reqId.current) return
-        if (sources.length === 0) {
-          setNoSources(true)
-          setResults([])
-          return
-        }
-        setNoSources(false)
         const settled = await Promise.allSettled(
-          sources.map((s) => api.search(s.id, q)),
+          sources.map((s) => api.search(s.id, query.trim())),
         )
-        if (id !== reqId.current) return // resposta obsoleta
-        const ok = settled.flatMap((x) =>
-          x.status === 'fulfilled' ? x.value : [],
+        if (!alive) return
+        setNoSources(sources.length === 0)
+        setFailed(
+          sources
+            .filter((_, i) => settled[i].status === 'rejected')
+            .map((s) => s.name),
         )
-        const firstErr = settled.find((x) => x.status === 'rejected')
-        // todas falharam: propaga o erro (ex.: sessão Cloudflare)
-        if (ok.length === 0 && firstErr && firstErr.status === 'rejected')
-          throw firstErr.reason
-        const r = ok
-        cache.current.set(key, r)
-        setResults(r)
+        setResults(
+          settled.flatMap((x) => (x.status === 'fulfilled' ? x.value : [])),
+        )
       } catch (err) {
-        if (id !== reqId.current) return
-        if (err instanceof NoSessionError) {
-          setIsSessionError(true)
-          refreshSession()
-        }
-        setError(err instanceof Error ? err.message : String(err))
-        setResults([])
+        if (alive) setError(err instanceof Error ? err.message : String(err))
       } finally {
-        if (id === reqId.current) setLoading(false)
+        if (alive) setLoading(false)
       }
-    },
-    [refreshSession],
-  )
-
-  // busca ao vivo com debounce enquanto digita
-  useEffect(() => {
-    const q = query.trim()
-    if (q.length < MIN_QUERY) {
-      setResults([])
-      setError(null)
-      setLoading(false)
-      return
     }
-    setOpen(true)
-    const t = setTimeout(() => runSearch(q), DEBOUNCE_MS)
-    return () => clearTimeout(t)
-  }, [query, runSearch])
+    const t = setTimeout(() => void run(), first.current ? 0 : DEBOUNCE_MS)
+    first.current = false
+    return () => {
+      alive = false
+      clearTimeout(t)
+    }
+  }, [query])
 
-  const showPanel = open && query.trim().length >= MIN_QUERY
+  const all = results ?? []
+  const count = (l: LangFilter) =>
+    l === 'all' ? all.length : all.filter((m) => m.language === l).length
+  const shown = all
+    .filter((m) => lang === 'all' || m.language === lang)
+    .sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'))
 
   return (
-    <div className="relative -mx-4 -my-6 flex flex-1 flex-col items-center justify-center gap-8 overflow-hidden px-4">
-      <div className="retro-grid pointer-events-none absolute inset-0" aria-hidden="true" />
+    <div className="relative -mx-4 -my-6 flex flex-1 flex-col items-center gap-8 overflow-hidden px-4 pb-10 pt-14">
+      <div
+        className="retro-grid pointer-events-none absolute inset-0"
+        aria-hidden="true"
+      />
 
       <div className="relative text-center">
         <p className="retro-title mb-3 inline-flex items-center gap-1 text-xs uppercase tracking-[0.4em] text-neutral-500">
@@ -119,7 +104,7 @@ function SearchPage() {
         </p>
       </div>
 
-      <div className="relative z-10 w-full max-w-xl">
+      <div className="relative w-full max-w-xl space-y-3">
         <div className="relative">
           <Search
             size={18}
@@ -130,115 +115,167 @@ function SearchPage() {
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onFocus={() => query.trim().length >= MIN_QUERY && setOpen(true)}
-            placeholder="Buscar mangá…"
+            placeholder="Buscar por título ou autor…"
+            aria-label="Buscar mangá"
             className="w-full rounded-xl border border-neutral-800 bg-neutral-900 py-3 pl-11 pr-11 outline-none placeholder:text-neutral-500 focus:border-neutral-600"
           />
-          {loading && (
+          {loading ? (
             <Loader2
               size={18}
               className="absolute right-4 top-1/2 -translate-y-1/2 animate-spin text-neutral-500"
               aria-hidden="true"
             />
+          ) : (
+            query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Limpar busca"
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-neutral-500 transition-colors hover:text-neutral-200"
+              >
+                <X size={16} />
+              </button>
+            )
           )}
         </div>
-
-        {showPanel && (
-          <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-[52vh] overflow-auto rounded-xl border border-neutral-800 bg-neutral-950/95 p-1.5 shadow-2xl backdrop-blur">
-            {noSources ? (
-              <p className="rounded-lg px-3 py-2.5 text-sm text-amber-300">
-                Nenhum conector ativo.{' '}
-                <Link
-                  to="/configuracoes"
-                  className="underline underline-offset-2 hover:text-amber-100"
-                >
-                  Ative um em Configurações
-                </Link>
-                .
-              </p>
-            ) : error ? (
-              <p
-                className={`rounded-lg px-3 py-2.5 text-sm ${
-                  isSessionError ? 'text-amber-300' : 'text-red-400'
-                }`}
-              >
-                {isSessionError
-                  ? 'Sessão Cloudflare inválida - resolva o desafio (veja o aviso acima).'
-                  : error}
-              </p>
-            ) : results.length === 0 && !loading ? (
-              <p className="px-3 py-2.5 text-sm text-neutral-500">
-                Nenhum resultado.
-              </p>
-            ) : (
-              results.map((m) => (
-                <SuggestionRow key={`${m.source}-${m.slug}`} manga={m} />
-              ))
-            )}
-          </div>
-        )}
+        <LanguageFilter value={lang} onChange={pickLang} count={count} />
       </div>
 
+      <div className="relative w-full space-y-4">
+        {error && (
+          <p className="text-center text-sm text-red-400">{error}</p>
+        )}
+        {failed.length > 0 && (
+          <p className="text-center text-sm text-amber-300">
+            Não consegui buscar em: {failed.join(', ')}.
+          </p>
+        )}
+        {noSources ? (
+          <p className="text-center text-sm text-amber-300">
+            Nenhum conector ativo.{' '}
+            <Link
+              to="/configuracoes"
+              className="underline underline-offset-2 hover:text-amber-100"
+            >
+              Ative um em Configurações
+            </Link>
+            .
+          </p>
+        ) : (
+          results &&
+          shown.length === 0 && (
+            <p className="py-6 text-center text-sm text-neutral-500">
+              {query.trim()
+                ? `Nada encontrado para “${query.trim()}”`
+                : 'Nenhuma obra'}
+              {lang !== 'all' && ` em ${LANGS[lang].name.toLowerCase()}`}.
+              {lang !== 'all' && all.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => pickLang('all')}
+                  className="ml-1.5 text-neutral-300 underline underline-offset-2 hover:text-white"
+                >
+                  Ver nos outros idiomas ({all.length})
+                </button>
+              )}
+            </p>
+          )
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {shown.map((m) => (
+            <WorkCard key={`${m.source}-${m.slug}`} manga={m} />
+          ))}
+        </div>
+
+        <Link
+          to="/pasta"
+          className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-800 bg-neutral-950/60 px-4 py-3 text-sm text-neutral-500 transition-colors hover:border-neutral-600 hover:text-neutral-200"
+        >
+          <FileUp size={15} aria-hidden="true" />
+          Já tem o mangá em CBZ ou PDF? Importe para a sua biblioteca
+        </Link>
+      </div>
     </div>
   )
 }
 
-function SuggestionRow({ manga }: { manga: SearchResult }) {
-  const textParts: string[] = [
-    manga.status || '',
-    manga.year ? String(manga.year) : '',
-    manga.demographic || '',
-  ].filter(Boolean)
+function LanguageFilter({
+  value,
+  onChange,
+  count,
+}: {
+  value: LangFilter
+  onChange: (l: LangFilter) => void
+  count: (l: LangFilter) => number
+}) {
+  const options: { id: LangFilter; label: string; on: string }[] = [
+    { id: 'all', label: 'Todos', on: 'bg-neutral-700 text-white' },
+    { id: 'pt-BR', label: 'PT-BR', on: 'bg-emerald-600/25 text-emerald-200' },
+    { id: 'en', label: 'EN', on: 'bg-sky-600/25 text-sky-200' },
+  ]
+  return (
+    <div
+      role="group"
+      aria-label="Filtrar por idioma"
+      className="mx-auto flex w-fit gap-1 rounded-xl border border-neutral-800 bg-neutral-900/80 p-1"
+    >
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={`flex items-center gap-2 rounded-lg px-4 py-1.5 font-mono text-xs font-semibold transition-colors ${
+            value === o.id
+              ? o.on
+              : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200'
+          }`}
+        >
+          {o.label}
+          <span className="tabular-nums opacity-60">{count(o.id)}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
 
-  const hasRating = !!(manga.rating && manga.rating !== '0.0')
-  const hasViews = !!(manga.views && manga.views !== '0')
-  const hasFavorites = !!(manga.favorites && manga.favorites !== '0')
-  const hasMeta = textParts.length > 0 || hasRating || hasViews || hasFavorites
-
+function WorkCard({ manga }: { manga: SearchResult }) {
+  const meta = [manga.demographic, manga.year || '', manga.status].filter(
+    Boolean,
+  )
   return (
     <Link
       to="/obra/$source/$slug"
       params={{ source: manga.source, slug: manga.slug }}
-      className="flex flex-col gap-0.5 rounded-lg border border-transparent px-3 py-2.5 transition hover:border-neutral-800 hover:bg-neutral-800/50"
+      className="group flex gap-4 rounded-xl border border-neutral-800 bg-neutral-900/70 p-3 transition-colors hover:border-neutral-600 hover:bg-neutral-900"
     >
-      <p className="truncate text-sm font-medium text-neutral-100">
-        {manga.title}
-      </p>
-      {hasMeta && (
-        <p className="flex items-center gap-1 truncate font-mono text-[11px] text-neutral-500">
-          {textParts.map((part, i) => (
-            <span key={i} className="flex items-center gap-1">
-              {i > 0 && <span aria-hidden="true">·</span>}
-              {part}
-            </span>
-          ))}
-          {hasRating && (
-            <span className="flex items-center gap-0.5">
-              {textParts.length > 0 && <span aria-hidden="true">·</span>}
-              <Star
-                size={10}
-                aria-hidden="true"
-                className="shrink-0 fill-neutral-400 text-neutral-400"
-              />
-              {manga.rating}
-            </span>
-          )}
-          {hasViews && (
-            <span className="flex items-center gap-0.5">
-              <span aria-hidden="true">·</span>
-              <Eye size={10} aria-hidden="true" className="shrink-0" />
-              {manga.views}
-            </span>
-          )}
-          {hasFavorites && (
-            <span className="flex items-center gap-0.5">
-              <span aria-hidden="true">·</span>
-              <Heart size={10} aria-hidden="true" className="shrink-0" />
-              {manga.favorites}
-            </span>
-          )}
+      <div className="relative flex h-36 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br from-neutral-800 to-neutral-950">
+        <BookOpen size={20} className="text-neutral-700" aria-hidden="true" />
+        <img
+          src={thumbSrc(manga.thumbUrl)}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          onError={(e) => (e.currentTarget.style.display = 'none')}
+        />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="text-sm font-semibold leading-snug text-neutral-100">
+            {manga.title}
+          </h2>
+          <LanguageBadge lang={manga.language} />
+        </div>
+        <p className="truncate text-xs text-neutral-400">{manga.author}</p>
+        <p className="line-clamp-3 text-xs leading-relaxed text-neutral-500">
+          {manga.synopsis}
         </p>
-      )}
+        <p className="mt-auto truncate font-mono text-[10px] text-neutral-600">
+          {[...meta, manga.license].join(' · ')}
+        </p>
+      </div>
     </Link>
   )
 }

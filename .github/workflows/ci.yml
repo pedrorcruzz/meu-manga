@@ -2,7 +2,7 @@
 #
 # Dois blocos independentes, um por stack do monorepo:
 #   - backend (Go): build + vet + testes em Linux, Windows e macOS. Os três porque o código
-#     de cookies, diálogos e bandeja muda por sistema (build tags), e um erro só aparece
+#     de diálogos e bandeja muda por sistema (build tags), e um erro só aparece
 #     compilando no SO certo.
 #   - frontend (React/Bun): build da SPA (vite build + tsc --noEmit).
 name: ci
@@ -53,13 +53,6 @@ jobs:
 
       - name: Testes
         run: go test ./...
-
-      # Janela de verificação do Cloudflare no Edge e no Chrome de verdade do
-      # runner (o bug era no Edge do Windows). Verboso para o log mostrar qual
-      # navegador rodou e o User-Agent lido.
-      - name: Verificação do Cloudflare no Edge/Chrome reais
-        if: matrix.os == 'windows-latest'
-        run: go test -v -count=1 -run 'RealBrowser' ./internal/infra/browser/
 
   frontend-test:
     name: frontend (React/Bun)

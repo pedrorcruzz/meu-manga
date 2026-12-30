@@ -92,6 +92,11 @@ export function ChapterList({
                   <span className="text-neutral-500"> - {c.title}</span>
                 )}
               </span>
+              {!!c.sizeMb && (
+                <span className="shrink-0 font-mono text-xs text-neutral-600">
+                  {c.sizeMb} MB
+                </span>
+              )}
               {c.date && (
                 <span className="shrink-0 text-xs text-neutral-600">
                   {c.date}

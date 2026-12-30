@@ -27,7 +27,7 @@ func TestHandler(t *testing.T) {
 	if w, body := get(h, "GET", "/"); w.Code != 200 || body != "<html>app</html>" {
 		t.Fatalf("raiz: %d %q", w.Code, body)
 	}
-	if w, body := get(h, "GET", "/obra/sakura/naruto"); w.Code != 200 || !strings.Contains(body, "app") {
+	if w, body := get(h, "GET", "/obra/archive/ubunchu"); w.Code != 200 || !strings.Contains(body, "app") {
 		t.Fatalf("rota da SPA: %d %q", w.Code, body)
 	}
 	w, body := get(h, "GET", "/assets/app-123.js")

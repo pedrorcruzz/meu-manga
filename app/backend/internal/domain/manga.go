@@ -14,6 +14,12 @@ type Manga struct {
 	Views       string `json:"views"`
 	Favorites   string `json:"favorites"`
 	URL         string `json:"url"`
+	Language    string `json:"language"`
+	// Autoria e licença: mostradas na UI (as licenças pedem o crédito).
+	Author     string `json:"author"`
+	License    string `json:"license"`
+	LicenseURL string `json:"licenseUrl"`
+	Synopsis   string `json:"synopsis"`
 }
 
 // Chapter is a normalized chapter within a manga.
@@ -25,6 +31,8 @@ type Chapter struct {
 	Date   string `json:"date"`
 	// Volume é o agrupamento que o próprio site define (ex.: "Volume 15"), se houver.
 	Volume string `json:"volume,omitempty"`
+	// SizeMB é o tamanho do arquivo no site, quando é grande (0 = não informado).
+	SizeMB int `json:"sizeMb,omitempty"`
 }
 
 // Page is a single image of a chapter.

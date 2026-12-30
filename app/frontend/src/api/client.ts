@@ -1,52 +1,24 @@
+import type { Lang } from '~/lib/languages'
+
 // Cliente da API do backend Go. Mesmo origin: em produção o próprio backend
 // serve esta UI; em dev o Vite faz proxy de /api pro backend.
 export const API_BASE = ''
 
-// Lançado quando o backend retorna 424 - sessão Cloudflare inválida.
-export class NoSessionError extends Error {
-  constructor() {
-    super('Sessão Cloudflare inválida - resolva o desafio no Navegador')
-    this.name = 'NoSessionError'
-  }
-}
-
 export interface Source {
   id: string
   name: string
+  /** Idiomas que o conector traz (em /sources, só os ligados). */
+  languages: Lang[]
+  description: string
+  homepage: string
 }
 
-/** Por que a sessão não vale (vem do backend). */
-export type SessionReason =
-  | 'ok'
-  | 'no_cookie'
-  | 'expired'
-  | 'app_bound'
-  | 'locked'
-  | 'no_key'
-  | 'decrypt'
-  | 'rejected'
-  | 'manual_bad'
-
-export interface SessionInfo {
-  valid: boolean
-  source: string
-  detail: string
-  reason?: SessionReason
-  /** Navegador de onde veio o cookie ("manual" se colado à mão). */
-  browser?: string
-  /** Há um cookie colado à mão salvo. */
-  manual?: boolean
-}
-
-/**
- * Bloqueio temporário do site (rate-limit por "atividade incomum na rede").
- * Diferente do Cloudflare: não há desafio a resolver, só esperar até `rawTime`.
- */
+/** Um site pediu para esperar até `until` (HTTP 429). */
 export interface BlockInfo {
   active: boolean
   /** Instante de liberação em ISO-8601. */
   until: string
-  /** Horário como o site exibe, ex.: "22:14 GMT-3". */
+  /** Horário legível, ex.: "22:14". */
   rawTime: string
   /** Mensagem pronta em pt-BR. */
   message: string
@@ -64,7 +36,6 @@ export interface UpdateInfo {
 export interface Health {
   status: string
   version?: string
-  session: SessionInfo
   block: BlockInfo | null
 }
 
@@ -79,6 +50,12 @@ export interface SearchResult {
   demographic: string
   year: number
   url: string
+  language: Lang
+  /** Autoria e licença: mostradas porque as licenças pedem o crédito. */
+  author: string
+  license: string
+  licenseUrl: string
+  synopsis: string
   /** Visualizações formatadas, ex.: "695.559". Ausente em fontes que não expõem o dado. */
   views?: string
   /** Favoritos formatados, ex.: "2.427". Ausente em fontes que não expõem o dado. */
@@ -92,19 +69,16 @@ export interface Chapter {
   url: string
   date: string
   /**
-   * Rótulo de volume retornado pelo Sakura (ex.: "Volume 15").
+   * Rótulo de volume definido pela fonte (ex.: "Volume 15").
    * String vazia para capítulos ainda sem volume (lançamentos recentes).
    * Ausente em fontes que não suportam volumes.
    */
   volume?: string
+  /** Tamanho do arquivo no site, quando é grande. */
+  sizeMb?: number
 }
 
-export interface MangaInfo {
-  source: string
-  slug: string
-  title: string
-  thumbUrl: string
-}
+export type MangaInfo = SearchResult
 
 export interface ChaptersResponse {
   manga: MangaInfo
@@ -129,7 +103,7 @@ export interface JobSummary {
   completedChapters: number
   /** Data de criação em ISO-8601 (histórico). */
   createdAt?: string
-  /** Pausa anti-bloqueio em curso (ISO-8601): fim do intervalo/lote. */
+  /** Pausa em curso (ISO-8601): fim do intervalo/lote. */
   pausedUntil?: string
   /** Motivo da pausa (intervalo entre capítulos ou entre lotes). */
   pauseReason?: string
@@ -156,6 +130,7 @@ export interface ChapterInput {
   number: string
   url: string
   title: string
+  sizeMb?: number
 }
 
 /** Volume no payload de download (modo volumes). */
@@ -420,7 +395,6 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { 'content-type': 'application/json' },
     ...init,
   })
-  if (res.status === 424) throw new NoSessionError()
   if (!res.ok) {
     // o backend responde { "error": "mensagem" }; extrai a mensagem limpa
     const text = await res.text().catch(() => '')
@@ -438,7 +412,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
-/** Ritmo anti-bloqueio dos downloads (tela de Configurações), em ms. */
+/** Ritmo dos downloads (tela de Configurações), em ms. */
 export interface PacingDTO {
   chapterDelayMs: number
   batchSize: number
@@ -448,6 +422,8 @@ export interface PacingDTO {
 /** Conector (fonte/site) com o estado da tela de Configurações. */
 export interface Connector extends Source {
   enabled: boolean
+  /** Idiomas ligados, entre os que o conector traz. */
+  enabledLanguages: Lang[]
 }
 
 export interface PacingSettings extends PacingDTO {
@@ -457,28 +433,6 @@ export interface PacingSettings extends PacingDTO {
 
 export const api = {
   health: () => req<Health>('/health'),
-  /** Informa o UA deste navegador: o backend testa ele junto do cookie. */
-  reportUserAgent: (userAgent: string) =>
-    req<void>('/session/ua', {
-      method: 'POST',
-      body: JSON.stringify({ userAgent }),
-    }),
-  /** Salva um cf_clearance colado à mão (o backend testa antes de salvar). */
-  setManualSession: (cfClearance: string, userAgent: string) =>
-    req<Health>('/session/manual', {
-      method: 'POST',
-      body: JSON.stringify({ cfClearance, userAgent }),
-    }),
-  clearManualSession: () =>
-    req<void>('/session/manual', { method: 'DELETE' }),
-  /**
-   * Abre uma janela do navegador para passar o desafio do Cloudflare e só
-   * responde quando terminar (janela fechada ou `solveSessionDone`).
-   */
-  solveSession: () => req<Health>('/session/solve', { method: 'POST' }),
-  /** "Pronto, já passei": fecha a janela de verificação e lê o cookie. */
-  solveSessionDone: () =>
-    req<void>('/session/solve/done', { method: 'POST' }),
   sources: () => req<Source[]>('/sources'),
   search: (source: string, q: string) =>
     req<SearchResult[]>(
@@ -562,6 +516,16 @@ export const api = {
   /** Apaga todas as montagens salvas de uma vez. */
   clearMounts: () =>
     req<{ removed: number }>('/mounts', { method: 'DELETE' }),
+  /** Importa um arquivo do usuário (CBZ, ZIP, PDF) como um capítulo. */
+  importFile: (
+    to: { title: string; volume: string; chapter: string },
+    file: File,
+  ) =>
+    req<{ pages: number; skipped: number }>(`/import?${new URLSearchParams(to).toString()}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: file,
+    }),
   getSettings: () => req<Settings>('/settings'),
   connectors: () => req<Connector[]>('/connectors'),
   setConnector: (id: string, enabled: boolean) =>
@@ -569,6 +533,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     }),
+  /** Liga/desliga um idioma de um conector. */
+  setConnectorLanguage: (id: string, lang: Lang, enabled: boolean) =>
+    req<Connector[]>(
+      `/connectors/${encodeURIComponent(id)}/languages/${lang}`,
+      { method: 'PUT', body: JSON.stringify({ enabled }) },
+    ),
   setAllConnectors: (enabled: boolean) =>
     req<Connector[]>('/connectors', {
       method: 'PUT',

@@ -6,7 +6,7 @@ import (
 )
 
 // RateGate guarda o bloqueio temporário aplicado pelo site. Uma vez "tripado"
-// (via BlockedError), todas as operações que passam pelo browser devem parar até
+// (via BlockedError), os downloads esperam até
 // o horário de liberação — evita insistir e estender a punição do rate-limit.
 //
 // É seguro para uso concorrente. Um hook de persistência opcional deixa o

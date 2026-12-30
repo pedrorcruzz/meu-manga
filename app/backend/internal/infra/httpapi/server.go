@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -13,9 +12,7 @@ import (
 	"time"
 
 	"meumanga/internal/domain"
-	"meumanga/internal/infra/cookies"
 	"meumanga/internal/infra/imageconv"
-	"meumanga/internal/infra/session"
 	"meumanga/internal/infra/updates"
 	"meumanga/internal/usecase"
 )
@@ -23,19 +20,11 @@ import (
 // Deps holds everything the HTTP layer serves.
 type Deps struct {
 	Library *usecase.Library
-	// Solve abre a janela de verificação do Cloudflare e salva a sessão
-	// captada. nil = recurso indisponível.
-	Solve func(ctx context.Context) error
-	// SolveFinish é o "Pronto, já passei": fecha a janela e lê o cookie.
-	SolveFinish func()
 	// Connectors liga/desliga as fontes (tela de Configurações). nil = sem tela.
 	Connectors *usecase.Connectors
 	Downloads  *usecase.Downloader
 	Settings   *usecase.Settings
 	Events     *usecase.EventBus
-	// Session é o gerenciador da sessão Cloudflare (navegadores + cookie colado).
-	Session SessionManager
-	Host    string
 	// Gate expõe o bloqueio temporário do site (rate-limit) para o /health.
 	Gate *domain.RateGate
 	// Quit encerra o programa (backend + frontend), liberando as portas.
@@ -52,21 +41,14 @@ type Deps struct {
 	// FolderEditor é o "Consertar da pasta": mesma edição folder-first, mas sobre
 	// uma pasta de mangá escolhida em qualquer lugar do disco (obra já movida).
 	FolderEditor *usecase.FolderEditor
+	// Importer põe na biblioteca um arquivo do usuário (CBZ, ZIP, PDF).
+	Importer *usecase.Importer
 	// Mounts persiste as montagens de volumes da obra (sobrevivem a fechar o app).
 	Mounts MountStore
 	// UI serve o frontend embutido (SPA) em "/". Nil = só a API.
 	UI http.Handler
 	// Version é a versão do app (mostrada no /api/health).
 	Version string
-}
-
-// SessionManager descreve, checa e ajusta a sessão Cloudflare reaproveitada.
-type SessionManager interface {
-	domain.SessionProvider
-	Status(ctx context.Context) session.Status
-	ReportUserAgent(ua string)
-	SetManual(ctx context.Context, clearance, userAgent string) error
-	ClearManual() error
 }
 
 // MountStore persiste as montagens de volumes (volumes montados na tela da obra).
@@ -123,6 +105,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/connectors", s.listConnectors)
 	s.mux.HandleFunc("PUT /api/connectors", s.setAllConnectors)
 	s.mux.HandleFunc("PUT /api/connectors/{id}", s.setConnector)
+	s.mux.HandleFunc("PUT /api/connectors/{id}/languages/{lang}", s.setConnectorLanguage)
+	s.mux.HandleFunc("POST /api/import", s.importFile)
 	s.mux.HandleFunc("GET /api/settings/pacing", s.getPacing)
 	s.mux.HandleFunc("PUT /api/settings/pacing", s.putPacing)
 	s.mux.HandleFunc("POST /api/quit", s.quit)
@@ -167,12 +151,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/mounts/{source}/{slug}", s.saveMount)
 	s.mux.HandleFunc("DELETE /api/mounts/{source}/{slug}", s.deleteMount)
 	s.mux.HandleFunc("GET /api/events", s.events)
-	// Sessão Cloudflare: UA do navegador que abriu o app e cookie colado à mão.
-	s.mux.HandleFunc("POST /api/session/ua", s.reportUA)
-	s.mux.HandleFunc("POST /api/session/manual", s.setManualSession)
-	s.mux.HandleFunc("DELETE /api/session/manual", s.clearManualSession)
-	s.mux.HandleFunc("POST /api/session/solve", s.solveSession)
-	s.mux.HandleFunc("POST /api/session/solve/done", s.solveSessionDone)
 	if s.deps.UI != nil {
 		s.mux.Handle("/", s.deps.UI)
 	}
@@ -827,7 +805,7 @@ func (s *Server) quit(w http.ResponseWriter, r *http.Request) {
 }
 
 // uninstall encerra e desinstala após responder (Configurações → Desinstalar).
-// Os mangás baixados ficam: só a pasta do app (programa, banco, log, sessão) sai.
+// Os mangás baixados ficam: só a pasta do app (programa, banco, log) sai.
 func (s *Server) uninstall(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Uninstall == nil {
 		writeError(w, http.StatusNotImplemented, "desinstalar não está disponível")
@@ -856,109 +834,16 @@ func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"app": "meu-manga", "version": s.deps.Version})
 }
 
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	st := s.deps.Session.Status(r.Context())
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "ok",
 		"app":     "meu-manga",
 		"version": s.deps.Version,
-		"session": map[string]any{
-			"valid":   st.Valid,
-			"source":  s.deps.Host,
-			"reason":  string(st.Reason),
-			"browser": st.Browser,
-			"manual":  st.Manual,
-			"detail":  sessionDetail(st, s.deps.Host),
-		},
-		"block": s.blockStatus(),
+		"block":   s.blockStatus(),
 	})
 }
 
-// sessionDetail explica em pt-BR o estado da sessão (mostrado no aviso da UI).
-func sessionDetail(st session.Status, host string) string {
-	in := ""
-	if st.Browser != "" && st.Browser != "manual" {
-		in = " (" + st.Browser + ")"
-	}
-	const tip = ` Clique em "Passar a verificação".`
-	switch st.Reason {
-	case cookies.ReasonOK:
-		return "sessão ok"
-	case cookies.ReasonExpired:
-		return "A verificação do navegador" + in + " venceu." + tip
-	case cookies.ReasonAppBound:
-		return "O " + st.Browser + " no Windows não deixa outros programas lerem a verificação." + tip
-	case cookies.ReasonLocked:
-		return "O " + st.Browser + " está aberto e segurando o arquivo da verificação." + tip
-	case cookies.ReasonNoKey, cookies.ReasonDecrypt:
-		return "Não consegui ler a verificação do " + st.Browser + "." + tip
-	case cookies.ReasonRejected:
-		return "Achei uma verificação no navegador" + in + ", mas o site não aceitou mais." + tip
-	case cookies.ReasonManualBad:
-		return "O cookie colado não vale mais. Cole um novo ou remova para voltar ao normal."
-	}
-	return "Passe o desafio de " + host + " uma vez para continuar."
-}
-
-func (s *Server) reportUA(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		UserAgent string `json:"userAgent"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
-		return
-	}
-	s.deps.Session.ReportUserAgent(body.UserAgent)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) setManualSession(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Clearance string `json:"cfClearance"`
-		UserAgent string `json:"userAgent"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
-		return
-	}
-	if err := s.deps.Session.SetManual(r.Context(), body.Clearance, body.UserAgent); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	s.health(w, r)
-}
-
-// solveSession abre a janela de verificação e só responde quando o desafio
-// for passado (ou a janela fechada / o prazo acabar). Devolve o /health novo.
-func (s *Server) solveSession(w http.ResponseWriter, r *http.Request) {
-	if s.deps.Solve == nil {
-		writeError(w, http.StatusNotFound, "verificação pelo app indisponível")
-		return
-	}
-	if err := s.deps.Solve(r.Context()); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	s.health(w, r)
-}
-
-func (s *Server) solveSessionDone(w http.ResponseWriter, r *http.Request) {
-	if s.deps.SolveFinish != nil {
-		s.deps.SolveFinish()
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) clearManualSession(w http.ResponseWriter, r *http.Request) {
-	if err := s.deps.Session.ClearManual(); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // blockStatus descreve o bloqueio temporário ativo (rate-limit do site), ou nil.
-// É distinto da sessão Cloudflare: aqui não há desafio a resolver, só esperar.
 func (s *Server) blockStatus() any {
 	if s.deps.Gate == nil {
 		return nil
@@ -980,12 +865,8 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
-	source := def(r.URL.Query().Get("source"), "sakura")
-	query := r.URL.Query().Get("q")
-	if query == "" {
-		writeError(w, http.StatusBadRequest, "missing q")
-		return
-	}
+	source := r.URL.Query().Get("source")
+	query := r.URL.Query().Get("q") // vazio = catálogo inteiro
 	res, err := s.deps.Library.Search(r.Context(), source, query)
 	if err != nil {
 		writeUseErr(w, err)
@@ -1258,6 +1139,23 @@ func (s *Server) setConnector(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.deps.Connectors.All())
 }
 
+// setConnectorLanguage liga/desliga um idioma de um conector.
+func (s *Server) setConnectorLanguage(w http.ResponseWriter, r *http.Request) {
+	on, ok := decodeConnectorReq(w, r)
+	if !ok {
+		return
+	}
+	if s.deps.Connectors == nil {
+		writeError(w, http.StatusNotFound, "connectors unavailable")
+		return
+	}
+	if err := s.deps.Connectors.SetLanguage(r.PathValue("id"), r.PathValue("lang"), on); err != nil {
+		writeUseErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Connectors.All())
+}
+
 func (s *Server) setAllConnectors(w http.ResponseWriter, r *http.Request) {
 	on, ok := decodeConnectorReq(w, r)
 	if !ok {
@@ -1306,7 +1204,7 @@ func (s *Server) pickFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeUseErr(w http.ResponseWriter, err error) {
-	// bloqueio temporário do site (atividade incomum): 503, distinto do 424 do CF
+	// bloqueio temporário do site (HTTP 429): 503
 	if _, ok := domain.AsBlocked(err); ok {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -1320,13 +1218,15 @@ func writeUseErr(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrNothingToRetry),
 		errors.Is(err, domain.ErrSourceDisabled),
+		errors.Is(err, domain.ErrLanguageDisabled),
+		errors.Is(err, domain.ErrLastLanguage),
 		errors.Is(err, domain.ErrEditBusy),
 		errors.Is(err, domain.ErrChapterExists):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBadOrder):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, domain.ErrNoSession):
-		writeError(w, http.StatusFailedDependency, err.Error())
+	case errors.Is(err, domain.ErrUnsupportedFile), errors.Is(err, domain.ErrNoPages):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		writeError(w, http.StatusBadGateway, err.Error())
 	}
@@ -1340,11 +1240,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
-}
-
-func def(v, d string) string {
-	if v == "" {
-		return d
-	}
-	return v
 }
