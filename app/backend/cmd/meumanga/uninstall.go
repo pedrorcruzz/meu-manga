@@ -5,15 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"meumanga/internal/infra/browser"
 )
 
 // uninstallPrompt é o texto da confirmação nativa (bandeja). A da interface
 // (Configurações) diz o mesmo.
 const uninstallPrompt = "Desinstalar o Meu Mangá?\n\n" +
-	"O app é encerrado e apagado deste computador, junto com o histórico, " +
-	"as configurações e a sessão salva.\n\n" +
+	"O app é encerrado e apagado deste computador, junto com o histórico " +
+	"e as configurações.\n\n" +
 	"Os mangás que você baixou NÃO são apagados."
 
 // uninstallPlan diz o que a desinstalação apaga.
@@ -54,12 +52,8 @@ func safeToRemove(dir string) bool {
 	return name == "meumanga"
 }
 
-// uninstall apaga tudo depois do Shutdown: fecha a janela de verificação, se
-// estiver aberta, e chama a parte de cada sistema (removeApp).
+// uninstall apaga tudo depois do Shutdown: chama a parte de cada sistema (removeApp).
 func uninstall(p uninstallPlan) {
-	for _, d := range p.dataDirs {
-		browser.CloseProfile(filepath.Join(d, "verificacao"))
-	}
 	if err := removeApp(p); err != nil {
 		log.Printf("desinstalar: %v", err)
 		showError("Não deu para desinstalar tudo:\n\n" + err.Error())

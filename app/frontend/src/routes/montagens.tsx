@@ -229,7 +229,7 @@ function MountCard({
     [jobId],
   )
   const cover =
-    firstDiskCover(tree, jobId ?? '') ?? thumbSrc(mount.source, mount.thumbUrl)
+    firstDiskCover(tree, jobId ?? '') ?? thumbSrc(mount.thumbUrl)
   return (
     <div className="flex gap-3 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
       {/* Capa */}

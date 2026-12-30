@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 export interface AsyncState<T> {
   data: T | null
   error: string | null
-  /** Objeto de erro bruto, útil para checar instanceof (ex.: NoSessionError). */
+  /** Objeto de erro bruto, útil para checar instanceof. */
   rawError: unknown
   loading: boolean
   reload: () => void

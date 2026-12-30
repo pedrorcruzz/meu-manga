@@ -55,7 +55,7 @@ type Downloader struct {
 
 	// slot serializa o download de capítulos em TODO o app: um capítulo por vez,
 	// mesmo com vários jobs (baixar por volume, refazer etc.). É o que impede a
-	// rajada de requests que dispara o bloqueio por "atividade incomum".
+	// rajada de requests nos sites.
 	slot chan struct{}
 
 	// Ritmo GLOBAL (anti-bloqueio). Só quem segura o slot mexe nesses campos,
@@ -103,9 +103,9 @@ type Pacing struct {
 	BatchPause   time.Duration // pausa base entre lotes
 }
 
-// DefaultPacing é o ritmo recomendado: passa no Sakura sem disparar o
-// bloqueio por "atividade incomum" na prática.
-var DefaultPacing = Pacing{ChapterDelay: 8 * time.Second, BatchSize: 5, BatchPause: 90 * time.Second}
+// DefaultPacing é o ritmo recomendado: leve para os sites, que são de autores
+// e de um arquivo público, sem travar quem baixa a obra toda.
+var DefaultPacing = Pacing{ChapterDelay: 3 * time.Second, BatchSize: 10, BatchPause: 20 * time.Second}
 
 // Limites aceitos pela tela de Configurações.
 const (
@@ -271,6 +271,9 @@ func (d *Downloader) Enqueue(req DownloadRequest) (string, error) {
 	src, err := d.reg.Get(req.Source)
 	if err != nil {
 		return "", err
+	}
+	if !d.reg.LanguageEnabled(req.Source, src.Language(req.Slug)) {
+		return "", domain.ErrLanguageDisabled
 	}
 	// barra a fila se o site nos bloqueou temporariamente
 	if d.gate != nil {
@@ -548,7 +551,7 @@ func (d *Downloader) waitTurn(ctx context.Context, jobID string) bool {
 	if p.BatchSize > 0 && d.inBatch >= p.BatchSize {
 		if bp := jitter(p.BatchPause); idle < bp {
 			wait = bp - idle
-			reason = fmt.Sprintf("pausa entre lotes de %d capítulos (anti-bloqueio do site)", p.BatchSize)
+			reason = fmt.Sprintf("pausa entre lotes de %d capítulos (para não sobrecarregar o site)", p.BatchSize)
 		}
 		d.inBatch = 0
 	} else {
@@ -557,7 +560,7 @@ func (d *Downloader) waitTurn(ctx context.Context, jobID string) bool {
 		}
 		if gap := jitter(p.ChapterDelay) + d.extraDelay; idle < gap {
 			wait = gap - idle
-			reason = "intervalo entre capítulos (anti-bloqueio do site)"
+			reason = "intervalo entre capítulos (para não sobrecarregar o site)"
 		}
 	}
 	if wait <= 0 {
@@ -638,15 +641,17 @@ func (d *Downloader) runChapter(ctx context.Context, src domain.Source, job *dom
 		shift = 1
 	}
 
+	done := 0 // conta as páginas: elas podem chegar fora de ordem
 	return src.DownloadChapter(ctx, ch, func(p domain.Page) error {
 		name := fmt.Sprintf("%03d.jpg", p.Index+shift)
 		if err := d.store.SavePage(job.Title, task.Volume, chapterLabel, name, p.Data); err != nil {
 			return err
 		}
-		d.updateProgress(job.ID, i, p.Index, p.Total)
+		done++
+		d.updateProgress(job.ID, i, done, p.Total)
 		d.bus.Publish(domain.Event{
 			Type: domain.EventProgress, JobID: job.ID, ChapterNumber: ch.Number,
-			Page: p.Index, TotalPages: p.Total,
+			Page: done, TotalPages: p.Total,
 		})
 		return nil
 	})

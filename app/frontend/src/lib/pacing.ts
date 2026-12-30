@@ -1,6 +1,5 @@
-// Ritmo anti-bloqueio do backend (ver usecase/download.go). O Sakura bloqueia
-// por "atividade incomum" quando recebe muitos capítulos seguidos, então o app
-// baixa UM capítulo por vez, com intervalo, em lotes com pausa longa entre eles.
+// Ritmo dos downloads (ver usecase/download.go): UM capítulo por vez, com
+// intervalo e uma pausa maior a cada lote, para não sobrecarregar os sites.
 // O ritmo é ajustável na tela de Configurações (persistido no SQLite); aqui ele
 // alimenta o aviso e a estimativa de tempo.
 
@@ -9,13 +8,13 @@ import { api, type PacingDTO } from "~/api/client";
 
 /** Padrão recomendado (espelha usecase.DefaultPacing). */
 export const DEFAULT_PACING: PacingDTO = {
-  chapterDelayMs: 8000,
-  batchSize: 5,
-  batchPauseMs: 90000,
+  chapterDelayMs: 3000,
+  batchSize: 10,
+  batchPauseMs: 20000,
 };
 
-/** Tempo médio para baixar um capítulo no navegador, em segundos. */
-const CHAPTER_AVG_S = 30;
+/** Tempo médio para baixar um capítulo, em segundos. */
+const CHAPTER_AVG_S = 20;
 /** O backend soma até 50% de jitter: em média, +25%. */
 const JITTER_AVG = 1.25;
 
@@ -79,11 +78,23 @@ export function formatShort(ms: number): string {
   return `${String(min).replace(".", ",")} min`;
 }
 
-/** Texto curto do aviso para um download de `n` capítulos. */
-export function pacingNotice(n: number, p: PacingDTO): string {
+/** Texto curto do aviso para um download. Com arquivos grandes, vale o tamanho:
+ *  o tempo depende da velocidade do site. */
+export function pacingNotice(
+  chapters: { sizeMb?: number }[],
+  p: PacingDTO,
+): string {
+  const n = chapters.length;
+  const mb = chapters.reduce((sum, c) => sum + (c.sizeMb ?? 0), 0);
+  const total = `${String(n)} capítulo${n === 1 ? "" : "s"}`;
+  if (mb > 0) {
+    const size =
+      mb >= 1000 ? `${(mb / 1000).toFixed(1).replace(".", ",")} GB` : `${String(mb)} MB`;
+    return `Arquivos grandes: ${total}, ${size}. Cada volume pode levar vários minutos; as páginas aparecem conforme baixam.`;
+  }
   const batch =
     p.batchSize > 0 && p.batchPauseMs > 0
-      ? `, em lotes de ${String(p.batchSize)} com pausa de ~${formatShort(p.batchPauseMs)} entre eles`
+      ? ` e uma pausa de ~${formatShort(p.batchPauseMs)} a cada ${String(p.batchSize)}`
       : "";
-  return `Para o site não bloquear, baixamos 1 capítulo por vez (intervalo de ~${formatShort(p.chapterDelayMs)})${batch}. ${String(n)} capítulo${n === 1 ? "" : "s"} ≈ ${formatDuration(estimateSeconds(n, p))}.`;
+  return `Baixamos 1 capítulo por vez, com intervalo de ~${formatShort(p.chapterDelayMs)}${batch}, para não sobrecarregar o site. ${total} ≈ ${formatDuration(estimateSeconds(n, p))}.`;
 }

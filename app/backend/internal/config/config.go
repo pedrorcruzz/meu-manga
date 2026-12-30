@@ -6,18 +6,12 @@ import (
 	"runtime"
 	"strconv"
 	"time"
-
-	"github.com/go-rod/rod/lib/launcher"
 )
 
 // Config holds all runtime settings, overridable via environment variables.
 type Config struct {
-	Addr             string // HTTP listen address
-	DownloadDir      string // raiz onde os mangás são salvos
-	BrowserBin       string // caminho do Chromium (vazio = rod baixa o seu)
-	Headless         bool
-	UserAgent        string        // força um UA (vazio = descobre o do navegador)
-	MaxWorkers       int           // downloads de capítulos em paralelo
+	Addr             string        // HTTP listen address
+	DownloadDir      string        // raiz onde os mangás são salvos
 	DataDir          string        // onde fica o banco do histórico (SQLite)
 	ChapterDelay     time.Duration // espera base entre capítulos (throttle anti rate-limit)
 	BatchSize        int           // capítulos por lote antes da pausa longa
@@ -31,21 +25,17 @@ func Load() Config {
 	c := Config{
 		Addr:             env("MM_ADDR", "127.0.0.1:8080"),
 		DownloadDir:      env("MM_DOWNLOAD_DIR", filepath.Join(home, "Downloads")),
-		BrowserBin:       env("MM_BROWSER_BIN", defaultBrowserBin()),
-		Headless:         env("MM_HEADLESS", "true") != "false",
-		UserAgent:        os.Getenv("MM_USER_AGENT"),
-		MaxWorkers:       2,
 		DataDir:          env("MM_DATA_DIR", DefaultDataDir(runtime.GOOS, home, os.Getenv)),
-		ChapterDelay:     time.Duration(envInt("MM_CHAPTER_DELAY_MS", 8000)) * time.Millisecond,
-		BatchSize:        envInt("MM_BATCH_SIZE", 5),
-		BatchPause:       time.Duration(envInt("MM_BATCH_PAUSE_MS", 90000)) * time.Millisecond,
+		ChapterDelay:     time.Duration(envInt("MM_CHAPTER_DELAY_MS", 3000)) * time.Millisecond,
+		BatchSize:        envInt("MM_BATCH_SIZE", 10),
+		BatchPause:       time.Duration(envInt("MM_BATCH_PAUSE_MS", 20000)) * time.Millisecond,
 		HistoryRetention: time.Duration(envInt("MM_HISTORY_RETENTION_DAYS", 30)) * 24 * time.Hour,
 	}
 	return c
 }
 
 // DefaultDataDir é a pasta do app no lugar padrão de cada sistema (banco
-// SQLite, log, perfil da verificação e, no Windows, o próprio programa):
+// SQLite, log e, no Windows, o próprio programa):
 //   - Windows: %LOCALAPPDATA%\MeuManga
 //   - macOS:   ~/Library/Application Support/MeuManga
 //   - Linux:   $XDG_DATA_HOME/meumanga (padrão ~/.local/share/meumanga)
@@ -76,15 +66,6 @@ func envInt(key string, def int) int {
 		}
 	}
 	return def
-}
-
-// defaultBrowserBin usa o Chrome/Edge/Brave/Chromium já instalado, se houver;
-// vazio faz o rod baixar o Chromium dele na primeira vez.
-func defaultBrowserBin() string {
-	if p, ok := launcher.LookPath(); ok {
-		return p
-	}
-	return ""
 }
 
 func env(key, def string) string {

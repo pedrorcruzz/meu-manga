@@ -16,6 +16,7 @@ type fakeSource struct {
 }
 
 func (f *fakeSource) Info() domain.SourceInfo { return domain.SourceInfo{ID: "fake"} }
+func (f *fakeSource) Language(string) string  { return "" }
 func (f *fakeSource) Search(context.Context, string) ([]domain.Manga, error) {
 	return nil, nil
 }
@@ -32,6 +33,7 @@ func (f *fakeSource) DownloadChapter(_ context.Context, _ domain.Chapter, sink d
 type fakeReg struct{ src domain.Source }
 
 func (r fakeReg) Get(string) (domain.Source, error) { return r.src, nil }
+func (r fakeReg) LanguageEnabled(_, _ string) bool  { return true }
 func (r fakeReg) List() []domain.SourceInfo         { return nil }
 
 type nopSaver struct{}

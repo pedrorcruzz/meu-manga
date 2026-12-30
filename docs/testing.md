@@ -13,24 +13,22 @@ make cover       # opens the HTML coverage report
 
 ## Strategy
 
-Unit tests are fast and hermetic — **never hit the live site or a real browser**.
-Depend on ports and mock them:
+Unit tests are fast and hermetic — **never hit a live site**. Depend on ports and
+mock them:
 
 - **`domain.Source`** — fake adapter returning canned `Manga`/`Chapter`/pages, to
-  test `usecase` (search, chapters, the download queue, cancellation, events).
-- **browser `Page`** — a stub implementing `Goto/Eval/Scroll/CaptureImages` that
-  replays recorded DOM/JSON and pushes fixed image bytes, to test the sakura
-  adapter's chapter-loading loop and page ordering without Chromium.
-- **`SessionProvider` / http fetcher** — return fixed cookies / canned HTTP
-  bodies (real captured JSON fixtures) to test parsers and the search path.
+  test `usecase` (search, languages, the download queue, cancellation, events).
+- **`Fetcher` / book readers** — fakes that record URLs, to test the adapters.
+- **`webclient`** — `httptest` servers that drop, stall or refuse the connection.
+- **`bookfile`** — CBZ/ZIP/PDF built in memory; the image width identifies the page.
 - **`storage`** — write to `t.TempDir()` and assert files, names, ordering.
 
 ### What to cover hard
 
-- `infra/cookies` — the v10 decrypt (known key/ciphertext vectors), padding,
-  domain-hash-prefix stripping, plaintext fallback.
-- `adapter/sakura/parse` — search JSON → `Manga`, chapters JSON/DOM → `Chapter`,
-  page-index parsing from image URLs, ordering.
+- `infra/webclient` — resume, stall, `429`/`404`/`5xx`, cancellation.
+- `infra/bookfile` — page order, repeated pages, truncated files, no leftovers in the
+  temp dir.
+- `usecase/connectors` — languages off are enforced in search, chapters and enqueue.
 - `usecase/download` — queue, per-chapter progress, cancellation, error paths,
   event emission.
 - `httpapi` — handlers via `httptest` (routing, status codes, JSON shapes, SSE
@@ -38,10 +36,9 @@ Depend on ports and mock them:
 
 ### Hard to unit-test
 
-`infra/browser` (rod) and `infra/dialog` (native picker) are thin IO shells.
-Keep logic out of them (in pure helpers that ARE tested). Cover the rod glue
-with a build-tagged integration test (`//go:build integration`) that is excluded
-from the coverage gate and run manually against a live session.
+`infra/dialog` (native picker) is a thin IO shell: keep logic out of it. Check a new
+connector against the real site by hand (search, chapters, one full download) before
+a release.
 
 ## Frontend
 

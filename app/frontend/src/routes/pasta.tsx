@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { api, type LibraryManga } from '~/api/client'
 import { HelpButton } from '~/components/HelpButton'
+import { ImportSection } from '~/components/ImportSection'
 import { VolumeEditor } from '~/components/VolumeEditor'
 import { useIncremental } from '~/hooks/useIncremental'
 
@@ -187,6 +188,10 @@ function MeusMangasPage() {
           {picking ? 'Abrindo…' : 'Escolher pasta central…'}
         </button>
       </div>
+
+      {path && available && (
+        <ImportSection onImported={() => setRev((r) => r + 1)} />
+      )}
 
       {/* Erro */}
       {error && (

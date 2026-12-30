@@ -89,6 +89,21 @@ func (s *Store) PageCount(manga, volume, chapter string) int {
 	return n
 }
 
+// RemoveChapterDir apaga a pasta de um capítulo (desfaz uma importação que
+// falhou no meio) e, se ficarem vazias, as pastas do volume e da obra.
+func (s *Store) RemoveChapterDir(manga, volume, chapter string) error {
+	dir := s.chapterPath(manga, volume, chapter)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	for p := filepath.Dir(dir); p != s.Root() && len(p) > len(s.Root()); p = filepath.Dir(p) {
+		if os.Remove(p) != nil { // só apaga se estiver vazia
+			break
+		}
+	}
+	return nil
+}
+
 // SavePage writes one page image into the chapter folder.
 func (s *Store) SavePage(manga, volume, chapter, name string, data []byte) error {
 	dir, err := s.ChapterDir(manga, volume, chapter)

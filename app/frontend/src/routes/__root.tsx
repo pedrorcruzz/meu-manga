@@ -9,13 +9,11 @@ import * as React from 'react'
 import { Download, HardDrive, Layers, Settings } from 'lucide-react'
 import { AppLifecycle } from '~/components/AppLifecycle'
 import { BlockBanner } from '~/components/BlockBanner'
-import { CloudflareBanner } from '~/components/CloudflareBanner'
 import { DefaultCatchBoundary } from '~/components/DefaultCatchBoundary'
 import { NotFound } from '~/components/NotFound'
 import { QuitButton } from '~/components/QuitButton'
-import { SessionBadge } from '~/components/SessionBadge'
 import { VersionLink } from '~/components/VersionLink'
-import { SessionProvider } from '~/context/session'
+import { StatusProvider } from '~/context/status'
 import appCss from '~/styles/app.css?url'
 import { seo } from '~/utils/seo'
 
@@ -26,7 +24,7 @@ export const Route = createRootRoute({
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       ...seo({
         title: 'Meu Mangá',
-        description: 'Baixador local de mangás do Sakura Mangás.',
+        description: 'Baixador local de mangás, em português e inglês.',
       }),
     ],
     links: [
@@ -46,10 +44,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100">
-        <SessionProvider>
+        <StatusProvider>
           <AppLifecycle />
           <BlockBanner />
-          <CloudflareBanner />
           <header className="border-b border-neutral-800/60 bg-neutral-950/80 backdrop-blur-sm">
             <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-2">
               {/* Wordmark com ícone - clica para voltar à home */}
@@ -114,7 +111,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                 >
                   <Settings size={12} aria-hidden="true" />
                 </Link>
-                <SessionBadge />
                 <QuitButton />
               </div>
             </div>
@@ -148,7 +144,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
               </svg>
             </a>
           </footer>
-        </SessionProvider>
+        </StatusProvider>
         <Scripts />
       </body>
     </html>

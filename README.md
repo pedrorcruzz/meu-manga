@@ -5,7 +5,7 @@
 <h1 align="center">Meu Mangá</h1>
 
 <p align="center">
-  Baixador local de mangás com interface web. Busque, monte volumes e baixe direto no seu computador.
+  Baixador local de mangás em português e inglês, com interface web. Busque, monte volumes e baixe direto no seu computador.
 </p>
 
 <p align="center">
@@ -20,13 +20,10 @@
 
 |  |  |
 |:--:|:--:|
-| ![Home](docs/screenshots/home.png) | ![Meus Mangás](docs/screenshots/biblioteca.png) |
-| ![Revisar e baixar](docs/screenshots/revisar-baixar.png) | ![Ver & Editar volumes](docs/screenshots/ver-editar.png) |
-| ![Editar capa por formato](docs/screenshots/capa-formato.png) | ![Downloads](docs/screenshots/downloads.png) |
-
-<p align="center">
-  <img src="docs/screenshots/preview-capitulos.png" alt="Preview das páginas de um capítulo, com as ações de capa e páginas" width="760" />
-</p>
+| ![Início, com o catálogo e o filtro de idioma](docs/screenshots/home.png) | ![Conectores, com os idiomas de cada um](docs/screenshots/conectores.png) |
+| ![Página da obra](docs/screenshots/obra.png) | ![Ver & Editar volumes](docs/screenshots/ver-editar.png) |
+| ![Meus Mangás, com a importação](docs/screenshots/biblioteca.png) | ![Editar capa por formato](docs/screenshots/capa-formato.png) |
+| ![Preview das páginas de um capítulo](docs/screenshots/preview-capitulos.png) | ![Downloads](docs/screenshots/downloads.png) |
 
 <br>
 
@@ -42,12 +39,16 @@ e fica no ícone da bandeja até você sair.
 ### Recursos
 
 - **Buscar e baixar** por conectores (um site = um conector), em JPGs numerados
-  prontos pro leitor.
-- **Download sem bloqueio**: baixa 1 capítulo por vez, com intervalo e uma pausa
-  a cada lote, para o site não detectar "atividade incomum". Pode mandar baixar
-  tudo e deixar rodando.
-- **Configurações**: ajuste o ritmo dos downloads e ligue/desligue conectores.
-  Tudo fica salvo, mesmo fechando o app.
+  prontos pro leitor. Só entram fontes em que o autor ou a licença permite baixar.
+- **Filtro de idioma**: veja tudo, só **PT-BR** ou só **EN**. O app lembra a escolha.
+- **Idiomas por conector**: cada conector mostra se traz PT-BR, EN ou os dois, e dá
+  para desligar um idioma só dele.
+- **Importar os seus arquivos**: CBZ, ZIP e PDF escaneado que você já tem (ou
+  comprou sem DRM) entram na biblioteca, prontos para montar volumes.
+- **Downloads que não se perdem**: arquivo grande retoma de onde parou se a conexão
+  cair. Pode mandar baixar tudo e deixar rodando.
+- **Configurações**: ritmo dos downloads, conectores e idiomas. Tudo fica salvo,
+  mesmo fechando o app.
 - **Montar volumes** do jeito que quiser: agrupar capítulos, definir capa e o formato
   do nome dos volumes.
 - **Ver & Editar volumes** direto na pasta em disco, sem re-baixar: mover capítulos
@@ -93,9 +94,8 @@ O ícone tem uma **bolinha de status**, e o menu mostra o mesmo estado em texto:
 
 | Bolinha | Significa |
 |---|---|
-| 🟢 verde | rodando, Cloudflare ok, pode baixar |
-| 🟡 amarela | verificação do Cloudflare pendente: abra o app e resolva |
-| 🔴 vermelha | o site bloqueou o acesso por um tempo (o download espera e continua sozinho) |
+| 🟢 verde | rodando, pode baixar |
+| 🔴 vermelha | um site pediu para esperar (o download aguarda e continua sozinho) |
 
 No menu da bandeja também ficam:
 
@@ -110,7 +110,7 @@ mostra a licença, pergunta se você quer o atalho na Área de Trabalho (o do Me
 Iniciar sempre é criado) e, no fim, abre o app. Depois disso:
 
 - **Atualizar:** baixe e rode o instalador da versão nova. Se o app estiver aberto,
-  ele fecha sozinho. Histórico, configurações e sessão continuam.
+  ele fecha sozinho. Histórico e configurações continuam.
 - **Desinstalar:** em **Configurações → Aplicativos → Meu Mangá**. Ele pergunta se
   apaga também o histórico e as configurações. **Os mangás baixados nunca são
   apagados.**
@@ -119,8 +119,7 @@ Iniciar sempre é criado) e, no fim, abre o app. Depois disso:
 
 #### Pasta do app
 
-O banco (histórico e configurações, em SQLite), o log e a sessão ficam no lugar
-padrão de cada sistema. No Windows, o programa instalado também fica nela:
+O banco (histórico e configurações, em SQLite) e o log ficam no lugar padrão de cada sistema. No Windows, o programa instalado também fica nela:
 
 | Sistema | Pasta |
 |---|---|
@@ -202,7 +201,7 @@ encerra a antiga que ainda estiver aberta e assume o lugar.
 
 **Desinstalar:** pela bandeja (**Desinstalar Meu Mangá…**) ou no fim das
 **Configurações**. Os dois pedem confirmação, encerram o app e apagam o
-programa, o histórico, as configurações e a sessão salva. Os mangás baixados
+programa, o histórico e as configurações. Os mangás baixados
 **não** são apagados. No Windows instalado pelo assistente, o app também sai de
 "Aplicativos instalados".
 
@@ -213,65 +212,109 @@ continua valendo depois de fechar e abrir o app.
 
 #### Ritmo dos downloads
 
-Sites como o Sakura Mangás bloqueiam o acesso por um tempo quando recebem muitos
-capítulos seguidos ("atividade incomum"). Para evitar isso, o app baixa **1
-capítulo por vez**, em **todo o app** (mesmo que você clique em vários volumes ou
-use "Refazer"), seguindo este ritmo:
+Os sites dos conectores são de autores e de um arquivo público. Para não
+sobrecarregar ninguém, o app baixa **1 capítulo por vez**, em **todo o app** (mesmo
+que você clique em vários volumes ou use "Refazer"), seguindo este ritmo:
 
 | Ajuste | Padrão recomendado | O que faz |
 |---|---|---|
-| **Intervalo entre capítulos** | 8 s | Espera depois de cada capítulo |
-| **Capítulos por lote** | 5 | Quantos seguidos antes da pausa longa (`0` = sem lotes) |
-| **Pausa entre lotes** | 90 s | Descanso longo depois de cada lote |
+| **Intervalo entre capítulos** | 3 s | Espera depois de cada capítulo |
+| **Capítulos por lote** | 10 | Quantos seguidos antes da pausa longa (`0` = sem lotes) |
+| **Pausa entre lotes** | 20 s | Descanso longo depois de cada lote |
 
-- Os tempos ganham até 50% a mais, sorteados, para o acesso não parecer de robô.
-- **Baixar todos demora, de propósito.** O app mostra uma estimativa antes de
-  começar (ex.: 50 capítulos ≈ 50 min) e, durante o download, a contagem até o
-  próximo capítulo ("intervalo" ou "pausa entre lotes").
-- Se o site bloquear mesmo assim, o download **não para**: espera a liberação,
-  continua sozinho e passa a ir mais devagar.
+- Os tempos ganham até 50% a mais, sorteados.
+- O app mostra uma estimativa antes de começar e, durante o download, a contagem
+  até o próximo capítulo ("intervalo" ou "pausa entre lotes"). Quando os arquivos
+  são grandes, mostra o tamanho total.
+- Se um site pedir para esperar, o download **não para**: aguarda, continua sozinho
+  e passa a ir mais devagar.
 - A tela avisa quando você deixa o ritmo mais rápido que o recomendado, e
   **Restaurar padrão** volta para os valores da tabela.
 - A mudança vale a partir do próximo capítulo, sem reiniciar.
 
 #### Conectores
 
-Lista os sites de onde o app busca e baixa, com um botão para ligar ou desligar
-cada um, **Ativar todos / Desativar todos** e uma busca. Conector desativado some
-da busca e não aceita downloads novos. Conectores novos, de versões futuras, já
-chegam ligados.
+Lista as fontes de onde o app busca e baixa. Cada uma mostra se traz **PT-BR**,
+**EN** ou **os dois**, e você pode:
+
+- **desligar o conector inteiro** no botão da direita;
+- **desligar só um idioma** clicando nele. Exemplo: o Pepper&Carrot traz os dois; com
+  o EN desligado, dele só aparece a edição em português.
+
+O que está desligado some da busca e não aceita downloads novos (o que já está na
+fila termina). Também há busca, filtro por idioma e **Ativar todos / Desativar
+todos**. Conectores e idiomas novos, de versões futuras, já chegam ligados.
 
 ### 3. Conectores
 
-O Meu Mangá busca os mangás através de conectores. Cada site é um conector (dá
-para desligar qualquer um em **Configurações**).
+| Conector | PT-BR | EN | O que tem |
+|---|:--:|:--:|---|
+| 🩺 **Shuho Sato (site oficial)** | | ✅ | *Give My Regards to Black Jack*, 13 volumes |
+| 🏛️ **Internet Archive (seleção)** | ✅ | ✅ | *Aturá Camuirá* (PT-BR) e *Ubunchu!* (EN) |
+| 🥕 **Pepper&Carrot** | ✅ | ✅ | A webcomic completa, nos dois idiomas |
+
+**Por que não tem One Piece, Naruto e afins?** Porque nenhum site pode distribuir
+esses mangás de graça para baixar: as editoras não autorizam. O app só traz obras que
+o autor liberou. Para as outras, compre a edição digital **sem DRM** e use a
+[importação](#importar-os-seus-arquivos).
 
 <details open>
-<summary>🌸 <strong>Sakura Mangás</strong></summary>
+<summary>🩺 <strong>Shuho Sato (site oficial)</strong> · EN</summary>
 
 <br>
 
-Mangás em PT-BR. O site é protegido por Cloudflare, então de vez em quando é
-preciso passar o desafio "Um momento…". Quando o aviso aparecer no topo do app:
+**Give My Regards to Black Jack**, de **SHUHO SATO**: mangá seinen médico, completo
+em 13 volumes. O autor liberou a cópia e a redistribuição, até comercial, no
+<a href="https://densho810.com/free/" target="_blank" rel="noreferrer">site dele</a>,
+desde que o título e o nome dele fiquem como estão.
 
-- **Passar a verificação** (recomendado): abre uma janela do navegador só para o
-  desafio. Passe o desafio, espere o Sakura Mangás abrir e clique em **Pronto, já
-  passei** (ou feche a janela). Funciona com **qualquer navegador e sistema**,
-  inclusive **Edge e Chrome no Windows**.
-- **Abrir no meu navegador**: passe o desafio em
-  <a href="https://sakuramangas.org/" target="_blank" rel="noreferrer">sakuramangas.org</a>
-  no seu navegador e o app acha a verificação sozinho (Brave, Opera, Opera GX,
-  Vivaldi, Arc, Dia, e Chrome/Edge fora do Windows). No Windows, o Chrome e o Edge
-  não deixam o app ler: use **Passar a verificação**.
-- **Colar cookie**: último recurso, com o passo a passo no próprio aviso (`F12` →
-  Application → Cookies → `cf_clearance`).
-
-Ao baixar muitos capítulos seguidos, o site bloqueia o acesso por um tempo. O app
-já segue um ritmo para evitar isso (veja [Ritmo dos downloads](#ritmo-dos-downloads)).
-Ele também pode pedir um captcha do leitor: o app avisa qual capítulo precisa, é só
-abrir ele no navegador e resolver.
+Cada volume é um capítulo no app e tem de 360 a 480 MB (páginas em alta qualidade).
+O site não é rápido: um volume pode levar uns 15 minutos. As páginas vão aparecendo
+conforme baixam, e se a conexão cair o app continua de onde parou.
 
 </details>
+
+<details>
+<summary>🏛️ <strong>Internet Archive (seleção)</strong> · PT-BR e EN</summary>
+
+<br>
+
+- **Aturá Camuirá: A Olho da Morte** (PT-BR), de **Evaristo Ramos**: HQ brasileira de
+  terror, CC BY-NC-ND 4.0. Contém violência. Os posfácios em texto não entram: leia
+  na página da obra.
+- **Ubunchu!** (EN), de **Hiroshi Seo**: comédia escolar sobre Linux, 7 capítulos,
+  CC BY-NC.
+
+Não é uma busca aberta no Internet Archive, de propósito: muita coisa lá está marcada
+como livre sem ser. Cada obra desta lista teve a licença conferida.
+
+</details>
+
+<details>
+<summary>🥕 <strong>Pepper&Carrot</strong> · PT-BR e EN</summary>
+
+<br>
+
+A webcomic de fantasia de **David Revoy**, CC BY 4.0, direto do
+<a href="https://www.peppercarrot.com/" target="_blank" rel="noreferrer">site oficial</a>,
+em alta resolução. São 39 episódios nos dois idiomas, e os novos aparecem sozinhos.
+
+</details>
+
+#### Importar os seus arquivos
+
+Em **Meus Mangás**, clique em **Importar meus arquivos** (ou arraste para lá):
+
+- aceita **CBZ**, **ZIP** com imagens ou PDFs, e **PDF escaneado** (em que cada página
+  é uma imagem);
+- cada arquivo vira um capítulo. O número é sugerido pelo nome do arquivo e dá para
+  corrigir antes;
+- num PDF, páginas só de texto (posfácio, créditos) ficam de fora, e o app avisa
+  quantas foram;
+- nunca sobrescreve um capítulo que já existe.
+
+Depois é igual aos downloads: montar volumes, trocar capa, reordenar páginas. CBR não
+é aceito: converta para CBZ.
 
 ### 4. Para desenvolvedores
 

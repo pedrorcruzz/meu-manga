@@ -13,26 +13,24 @@ Dependencies point inward only. Inner layers never import outer ones.
 domain      Entities + ports (interfaces). No third-party imports.
 usecase     Application logic. Depends only on domain.
 adapter     Site adapters (one package per site) + the registry.
-infra       IO: browser (rod), cookies, session, http client, storage, http API, webui.
+infra       IO: web client, book files (CBZ/ZIP/PDF), storage, http API, webui.
 app         Composition root — wires everything (internal/app).
 cmd/meumanga  Desktop entry point: tray icon, opens the browser, single instance.
 ```
 
 - **domain** — `Manga`, `Chapter`, `Page`, `Job`, `Event`, and the ports:
-  `Source`, `SessionProvider`, `PageSink`. Pure data + interfaces.
+  `Source`, `PageSink`. Pure data + interfaces.
 - **usecase** — `Library` (search, chapters), `Downloader` (job queue +
-  progress), `Settings`, and the `EventBus`. Orchestrates ports; no site or IO
+  progress), `Connectors` (what the user turned on/off), `Importer`, `Settings`, and the `EventBus`. Orchestrates ports; no site or IO
   detail leaks in.
-- **adapter** — each site is a package (e.g. `adapter/sakura`) implementing
-  `domain.Source`. The `registry` holds all sources by id and hands them to the
-  use cases. Normalization happens here: whatever a site returns is mapped to
-  the domain types so every source looks identical upstream.
-- **infra** — concrete implementations: `browser` (headless Chromium via rod),
-  `cookies` (finds + decrypts `cf_clearance` in any installed Chromium),
-  `session` (picks the cookie + the User-Agent the site accepts with it, or a
-  pasted cookie), `httpclient` (Chrome TLS fingerprint), `storage` (writes
-  JPGs), `httpapi` (REST + SSE + localhost guard), `webui` (embedded SPA),
-  `opener` (default browser), `dialog` (native folder picker).
+- **adapter** — each site is a package implementing `domain.Source`. `catalog` is
+  the shared base for hand-picked lists (one file per chapter): `blackjack` and
+  `archive` are just data on top of it. `peppercarrot` talks to the site. The
+  `registry` holds all sources by id.
+- **infra** — concrete implementations: `webclient` (HTTP with resume), `bookfile`
+  (pages out of CBZ/ZIP/PDF), `storage` (writes JPGs), `httpapi` (REST + SSE +
+  localhost guard), `webui` (embedded SPA), `opener` (default browser), `dialog`
+  (native folder picker).
 
 ## The Source contract
 
@@ -41,16 +39,19 @@ Every site adapter implements one interface. New sites plug in without touching
 
 ```go
 type Source interface {
-    Info() SourceInfo
+    Info() SourceInfo               // id, name, languages, description, homepage
+    Language(slug string) string    // "pt-BR", "en"
     Search(ctx, query string) ([]Manga, error)
     Chapters(ctx, slug string) (ChapterList, error)
     DownloadChapter(ctx, ch Chapter, sink PageSink) error
 }
 ```
 
-`Search` is expected to be cheap (plain HTTP where possible). `Chapters` and
-`DownloadChapter` may drive a browser page. `DownloadChapter` streams each page
-to `sink` as its bytes arrive, in order — the use case saves + reports progress.
+`Search("")` returns the whole catalogue (the home page shows it). A work belongs to
+one language: a site with two languages exposes two works. `DownloadChapter`
+streams each page to `sink` as it arrives; `Page.Index` is the position, since a
+page may arrive after later ones. Sources resolve download URLs from their own
+data, never from the request.
 
 ## Registry / normalization
 
@@ -58,40 +59,33 @@ The registry maps `source id → Source`. Use cases look up a source by id and
 call it; they only ever see domain types. Adding a site = implement `Source` +
 `registry.Register(newAdapter(...))` in `internal/app`.
 
-## Cloudflare strategy (why a browser)
+## Which sites qualify
 
-Sakura sits behind Cloudflare Turnstile. CDP automation (rod/Playwright) is
-fingerprinted and loops forever even with a manual solve — the browser binary
-does not matter. So we do **not** try to beat the challenge with automation.
+Only sources where the author or the licence allows downloading. Before adding a
+work, check the licence on the **author's own page** — the Internet Archive has
+many commercial manga wrongly tagged as free, so `archive` is a fixed list, never
+an open search. `Manga` carries `author`, `license` and `licenseUrl`, and the UI
+shows them, because the licences require credit. Do not bypass access controls
+(challenges, encrypted readers, logins).
 
-Instead we reuse the session from the user's real browser (any Chromium:
-Chrome, Edge, Brave, Opera/Opera GX, Vivaldi, Arc, Dia, Chromium):
+## Connectors and languages
 
-1. The user solves Turnstile once by visiting the site in their browser. This
-   mints `cf_clearance` (+ `PHPSESSID`) in that browser's cookie store.
-2. `infra/cookies` scans every installed Chromium and profile (including the
-   profile-less root used by Opera), skips expired cookies, picks the **most
-   recent** `cf_clearance` and decrypts only that one (macOS Keychain / Linux
-   Secret Service + `peanuts` / Windows DPAPI + AES-GCM). The 32-byte domain
-   hash prefix is stripped only when the DB `meta.version >= 24`.
-   Windows Chrome 127+ / Edge use **App-Bound Encryption (`v20`)**, which no
-   other program can open; that is reported as `app_bound` and the UI offers
-   another browser or pasting the cookie by hand.
-3. `cf_clearance` is bound to the **User-Agent** that solved it. `infra/session`
-   builds candidates — the UA derived from the browser's `Last Version` file and
-   OS, the UA reported by the browser that opened the app
-   (`POST /api/session/ua`), and a default — probes the search endpoint with each
-   and caches the one that gets `200`. `MM_USER_AGENT` forces a single UA.
-4. **Search** and other static requests use `infra/httpclient` — a Go HTTP
-   client with a Chrome TLS fingerprint (`bogdanfinn/tls-client`) carrying the
-   cookie + matching User-Agent. A real `403` invalidates the cached session.
-5. **Chapter listing + reader** need anti-scraping tokens the site's JS
-   generates. `infra/browser` launches headless Chromium (the installed one when
-   found), injects the same cookie + UA, and lets the page's own JS run. Image
-   bytes are captured via the CDP **Fetch domain at the response stage**.
+`usecase.Connectors` wraps the registry with the user's choices, kept in the
+SQLite `kv` table as what is **off** (`disabled_sources`, `disabled_languages`), so
+new connectors and languages start on. A disabled language disappears from
+`/api/sources` and search, and `Library.Chapters` / `Downloader.Enqueue` refuse it;
+queued jobs finish. The last enabled language cannot be turned off.
 
-When `cf_clearance` expires, the user revisits the site to refresh; the backend
-re-reads it within seconds. See [sites/sakura.md](sites/sakura.md).
+## Files: web client and books
+
+`webclient.Open` returns a stream that reconnects with `Range` when the connection
+drops or stalls (60 s without data). `429` becomes a `domain.BlockedError`.
+
+`bookfile.Reader.Book` spools a CBZ/ZIP/PDF to a temp file and yields its pages in
+natural order, as JPEG (JPEGs are kept byte for byte). PDFs go through `pdfcpu`: it
+extracts the page **images**, it does not render, so text/vector PDFs are refused.
+`bookfile.Reader.ZippedPDF` handles the 400 MB Black Jack volumes without storing
+them: see [sites/blackjack.md](sites/blackjack.md).
 
 ## HTTP + SSE API (`127.0.0.1:8080`)
 
@@ -102,16 +96,18 @@ without one, so a website open in the browser cannot drive the local API.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/ping` | `{app, version}` — cheap liveness check (single instance) |
-| GET | `/api/health` | `{status, version, session:{valid, source, reason, browser, manual, detail}, block}` |
-| POST | `/api/session/ua` | body `{userAgent}` — UA of the browser that opened the app |
-| POST | `/api/session/manual` | body `{cfClearance, userAgent}` — paste a cookie (probed before saving) |
-| DELETE | `/api/session/manual` | drop the pasted cookie |
+| GET | `/api/health` | `{status, version, block}` |
 | POST | `/api/quit` | shuts the app down (same as **Encerrar** in the tray); open tabs get an `app_quit` SSE event and close |
 | POST | `/api/uninstall` | shuts down and uninstalls (same as **Desinstalar** in the tray): removes the app dir and the program, keeps the downloaded manga; tabs get `app_uninstall` |
 | GET | `/api/update` | `{current, latest, available, url}` — latest GitHub release, cached 6 h |
-| GET | `/api/sources` | `[{id, name}]` |
-| GET | `/api/search?source=&q=` | `[{source, mangaId, slug, title, thumbUrl, rating, status, demographic, year, url}]` |
-| GET | `/api/manga/{source}/{slug}/chapters` | `{manga, chapters:[{id, number, title, url, date}]}` |
+| GET | `/api/sources` | active connectors: `[{id, name, languages, description, homepage}]` (only enabled languages) |
+| GET | `/api/connectors` | all connectors, plus `enabled` and `enabledLanguages` |
+| PUT | `/api/connectors` | body `{enabled}` — all at once |
+| PUT | `/api/connectors/{id}` | body `{enabled}` |
+| PUT | `/api/connectors/{id}/languages/{lang}` | body `{enabled}` |
+| POST | `/api/import?title=&volume=&chapter=` | raw file body (CBZ/ZIP/PDF) → `{pages}`; `409` if the chapter exists |
+| GET | `/api/search?source=&q=` | `[{source, mangaId, slug, title, thumbUrl, rating, status, demographic, year, url, language, author, license, licenseUrl, synopsis}]`; empty `q` = whole catalogue |
+| GET | `/api/manga/{source}/{slug}/chapters` | `{manga, chapters:[{id, number, title, url, date, volume, sizeMb}]}` |
 | POST | `/api/downloads` | body `{source, slug, title, chapters[]}` → `{jobId}` |
 | GET | `/api/downloads` | job summaries |
 | DELETE | `/api/downloads` | clear all finished jobs from history → `{removed}` |
@@ -124,9 +120,8 @@ without one, so a website open in the browser cannot drive the local API.
 
 `type` ∈ `progress` | `chapter_done` | `job_done` | `error`.
 
-`/api/health` also returns a `block` object (or `null`): the active temporary
-rate-limit block (`{active, until, rawTime, message}`), distinct from the
-Cloudflare session.
+`/api/health` also returns a `block` object (or `null`): the active temporary block
+(`{active, until, rawTime, message}`), when a site answered `429`.
 
 ## Persistence & rate-limit block
 
@@ -140,14 +135,12 @@ Two concerns survive a restart, both in a local SQLite DB
   the history row; the downloaded JPEGs on disk are untouched. Finished jobs can
   be wiped in bulk (`ClearHistory`), and jobs older than
   `MM_HISTORY_RETENTION_DAYS` (default 30, 0 = keep forever) are pruned on boot.
-- **Block window** — a shared `domain.RateGate` holds the site's temporary block
-  (see [sites/sakura.md](sites/sakura.md)). It's tripped by a `BlockedError`
-  surfaced from `browser.Goto`, persisted, and consulted by `Library.Chapters`,
-  `Previewer.Preview` and `Downloader.Enqueue`/`run` to short-circuit new work
-  until the release time — the HTTP layer maps it to `503`.
+- **Block window** — a shared `domain.RateGate` holds the wait a site asked for. It
+  is tripped by a `BlockedError`, persisted, and consulted by the `Downloader`,
+  which waits and resumes by itself.
 
 A jittered `ChapterDelay` between chapters (`MM_CHAPTER_DELAY_MS`) paces
-downloads to reduce how often the block triggers.
+downloads so the sites are not hammered.
 
 ## Frontend
 
@@ -156,7 +149,7 @@ TanStack Start (React 19) in **SPA mode**: `vite build` emits static files
 with `go:embed`; unknown routes fall back to `index.html`. The client calls the
 API on the same origin. In dev (`make localhost`) Vite serves on `:3000` with HMR
 and proxies `/api` to the backend. It consumes the SSE stream for live progress
-and shows a session badge/banner driven by `/api/health`.
+and shows a banner when `/api/health` reports a block.
 
 ## Desktop app & release
 
@@ -186,6 +179,6 @@ package is an Inno Setup wizard (`installer/windows/setup.iss`, art from
 
 ```
 UI → POST /api/downloads → Downloader enqueues Job
-Downloader → Source.DownloadChapter → browser page → capture image bytes
+Downloader → Source.DownloadChapter → webclient → bookfile (when it is a book)
           → PageSink → storage writes NNN.jpg  → EventBus → SSE → UI progress
 ```

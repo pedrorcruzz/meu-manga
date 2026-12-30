@@ -1,5 +1,5 @@
-// Package app monta o Meu Mangá (composition root): sessão, navegador headless,
-// conectores, histórico, casos de uso e o servidor HTTP com a UI embutida.
+// Package app monta o Meu Mangá (composition root): conectores,
+// histórico, casos de uso e o servidor HTTP com a UI embutida.
 // O cmd/meumanga só cuida do ciclo de vida (bandeja, navegador, sinais).
 package app
 
@@ -14,25 +14,25 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"meumanga/internal/adapter/archive"
+	"meumanga/internal/adapter/blackjack"
+	"meumanga/internal/adapter/peppercarrot"
 	"meumanga/internal/adapter/registry"
-	"meumanga/internal/adapter/sakura"
 	"meumanga/internal/config"
 	"meumanga/internal/domain"
-	"meumanga/internal/infra/browser"
-	"meumanga/internal/infra/cookies"
+	"meumanga/internal/infra/bookfile"
 	"meumanga/internal/infra/dialog"
 	"meumanga/internal/infra/httpapi"
-	"meumanga/internal/infra/httpclient"
+	"meumanga/internal/infra/imageconv"
 	"meumanga/internal/infra/jobstore"
-	"meumanga/internal/infra/session"
 	"meumanga/internal/infra/storage"
 	"meumanga/internal/infra/trayicon"
 	"meumanga/internal/infra/updates"
+	"meumanga/internal/infra/webclient"
 	"meumanga/internal/infra/webui"
 	"meumanga/internal/usecase"
 )
@@ -42,10 +42,8 @@ type App struct {
 	cfg      config.Config
 	srv      *http.Server
 	ln       net.Listener
-	engine   *browser.Engine
 	history  *jobstore.Store
 	quit     chan struct{}
-	sess     *session.Manager
 	gate     *domain.RateGate
 	bus      *usecase.EventBus
 	updates  *updates.Checker
@@ -67,47 +65,19 @@ type Options struct {
 
 // New monta tudo e já reserva a porta (mas ainda não atende: chame Serve).
 func New(cfg config.Config, opts Options) (*App, error) {
-	home, _ := os.UserHomeDir()
-
 	history, err := jobstore.Open(filepath.Join(cfg.DataDir, "meumanga.db"))
 	if err != nil {
 		return nil, fmt.Errorf("job store: %w", err)
 	}
 
-	// cliente HTTP com fingerprint de Chrome (busca + probe da sessão)
-	client, err := httpclient.New(sakura.Host, nil)
-	if err != nil {
-		history.Close()
-		return nil, fmt.Errorf("http client: %w", err)
-	}
+	cleanLegacySession(cfg.DataDir, history)
 
-	// sessão Cloudflare reaproveitada do navegador real do usuário (acha o
-	// cf_clearance mais recente entre os Chromium instalados) ou colada à mão
-	sess := session.New(session.Options{
-		Host:     sakura.Host,
-		Finder:   cookies.New(cookies.DefaultBrowsers(home)),
-		KV:       history,
-		Override: cfg.UserAgent,
-		GOOS:     runtime.GOOS,
-		Probe: func(ctx context.Context, s domain.Session) (int, error) {
-			_, status, err := client.Do(ctx, s, sakura.ProbeURL)
-			return status, err
-		},
-	})
-	client.SetSession(sess)
-
-	// motor de browser headless (capítulos + download)
-	engine := browser.NewEngine(cfg.BrowserBin, cfg.Headless, sess)
-	openPage := func(ctx context.Context, host string) (sakura.Page, error) {
-		p, err := engine.Open(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		return p, nil
-	}
-
+	client := webclient.New()
+	reader := bookfile.Reader{TempDir: os.TempDir()}
 	reg := registry.New()
-	reg.Register(sakura.New(client, openPage))
+	reg.Register(blackjack.New(client, reader))
+	reg.Register(archive.New(client, reader))
+	reg.Register(peppercarrot.New(client, imageconv.ToJPEG))
 
 	store := storage.New(cfg.DownloadDir)
 	if err := store.SetRoot(cfg.DownloadDir); err != nil {
@@ -126,7 +96,6 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	// conectores desativados nas Configurações somem da busca e recusam downloads
 	connectors := usecase.NewConnectors(reg, history)
 	library := usecase.NewLibrary(connectors)
-	library.SetGate(gate)
 	downloader := usecase.NewDownloader(connectors, store, bus,
 		usecase.WithRepo(history),
 		usecase.WithGate(gate),
@@ -155,64 +124,14 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		ui = webui.FS()
 	}
 
-	a := &App{cfg: cfg, engine: engine, history: history, sess: sess, gate: gate, bus: bus, version: opts.Version, updates: updates.New(opts.Version), quit: make(chan struct{})}
-
-	// "Resolver numa janela do app": abre o navegador instalado numa janela
-	// normal, o usuário passa o desafio e o cookie é lido do próprio navegador
-	// (não depende do arquivo de cookies, que o Chrome/Edge no Windows não
-	// deixam ler). solveDone é o botão "Pronto" da UI.
-	var (
-		solving   sync.Mutex
-		solveMu   sync.Mutex
-		solveDone chan struct{}
-	)
-	solve := func(ctx context.Context) error {
-		if !solving.TryLock() {
-			return errors.New("a janela de verificação já está aberta")
-		}
-		defer solving.Unlock()
-		done := make(chan struct{})
-		solveMu.Lock()
-		solveDone = done
-		solveMu.Unlock()
-		defer func() {
-			solveMu.Lock()
-			solveDone = nil
-			solveMu.Unlock()
-		}()
-		got, err := browser.SolveChallenge(ctx, cfg.BrowserBin,
-			filepath.Join(cfg.DataDir, "verificacao"),
-			"https://"+sakura.Host+"/", sakura.Host, done, 10*time.Minute)
-		if err != nil {
-			log.Printf("verificação: %v", err)
-			return err
-		}
-		if err := sess.SetManual(ctx, got.Clearance, got.UserAgent); err != nil {
-			log.Printf("verificação: o site recusou o cookie (%s): %v", got.UserAgent, err)
-			return err
-		}
-		log.Printf("verificação: sessão ok")
-		return nil
-	}
-	solveFinish := func() {
-		solveMu.Lock()
-		defer solveMu.Unlock()
-		if solveDone != nil {
-			close(solveDone)
-			solveDone = nil
-		}
-	}
+	a := &App{cfg: cfg, history: history, gate: gate, bus: bus, version: opts.Version, updates: updates.New(opts.Version), quit: make(chan struct{})}
 
 	server := httpapi.New(httpapi.Deps{
-		Solve:        solve,
-		SolveFinish:  solveFinish,
 		Connectors:   connectors,
 		Library:      library,
 		Downloads:    downloader,
 		Settings:     settings,
 		Events:       bus,
-		Session:      sess,
-		Host:         sakura.Host,
 		Gate:         gate,
 		Quit:         a.RequestQuit,
 		Uninstall:    a.RequestUninstall,
@@ -220,6 +139,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		Files:        store,
 		Editor:       editor,
 		FolderEditor: folderEditor,
+		Importer:     usecase.NewImporter(store, reader),
 		Mounts:       history,
 		UI:           webui.Handler(ui),
 		Version:      opts.Version,
@@ -227,7 +147,6 @@ func New(cfg config.Config, opts Options) (*App, error) {
 
 	ln, err := listen(cfg.Addr)
 	if err != nil {
-		engine.Close()
 		history.Close()
 		return nil, err
 	}
@@ -247,17 +166,25 @@ func (a *App) Serve() error {
 	return nil
 }
 
-// Health resume o estado do app para a bolinha da bandeja: OK (Cloudflare
-// ok), Pending (verificação do Cloudflare pendente) ou Error (o site bloqueou
-// o acesso). text é a frase mostrada no menu e na dica do ícone.
-func (a *App) Health(ctx context.Context) (state trayicon.State, text string) {
+// Health resume o estado do app para a bolinha da bandeja: OK ou Error (um site
+// pediu para esperar). text é a frase mostrada no menu e na dica do ícone.
+func (a *App) Health(context.Context) (state trayicon.State, text string) {
 	if be := a.gate.Blocked(time.Now()); be != nil {
-		return trayicon.Error, "Site bloqueou o acesso — aguardando até " + be.RawTime
+		return trayicon.Error, "Um site pediu para esperar — até " + be.RawTime
 	}
-	if !a.sess.Status(ctx).Valid {
-		return trayicon.Pending, "Cloudflare pendente — abra o app para resolver"
+	return trayicon.OK, "Rodando"
+}
+
+// cleanLegacySession apaga o que as versões com o conector antigo guardavam
+// para passar o Cloudflare (perfil de navegador e cookie): não serve mais.
+func cleanLegacySession(dataDir string, kv usecase.SettingsKV) {
+	if err := os.RemoveAll(filepath.Join(dataDir, "verificacao")); err != nil {
+		log.Printf("limpar sessão antiga: %v", err)
 	}
-	return trayicon.OK, "Rodando — Cloudflare ok"
+	const key = "session:manual"
+	if v, ok, err := kv.GetSetting(key); err == nil && ok && v != "" {
+		_ = kv.SetSetting(key, "")
+	}
 }
 
 // DataDir é a pasta de dados do app (banco, log, marcador do atalho).
@@ -286,7 +213,7 @@ func (a *App) Updates(ctx context.Context) updates.Info { return a.updates.Check
 // QuitRequested fecha quando alguém pede para encerrar.
 func (a *App) QuitRequested() <-chan struct{} { return a.quit }
 
-// Shutdown fecha o servidor, o Chromium headless e o banco. Idempotente.
+// Shutdown fecha o servidor e o banco. Idempotente.
 func (a *App) Shutdown(ctx context.Context) {
 	a.stopOnce.Do(func() {
 		// avisa as abas abertas (elas se fecham) e encerra os streams SSE,
@@ -299,7 +226,6 @@ func (a *App) Shutdown(ctx context.Context) {
 		time.Sleep(300 * time.Millisecond)
 		a.bus.Close()
 		_ = a.srv.Shutdown(ctx)
-		a.engine.Close()
 		_ = a.history.Close()
 		removeInstance(a.cfg.DataDir, a.URL)
 		log.Println("tchau")

@@ -34,7 +34,7 @@ help: ## Lista os comandos disponíveis
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: tools
-tools: ## Garante go (versão do go.mod), node, bun e libs do Chromium (Linux)
+tools: ## Garante go (versão do go.mod), node e bun
 	@bash scripts/install-tools.sh
 
 .PHONY: deps
@@ -119,7 +119,7 @@ test: ## Roda os testes do backend
 cover-gate: ## Testa o backend e exige cobertura >= 90% (pacotes puros; IO shells excluídos)
 	@cd $(BACKEND_DIR) && $(GO) test ./... -coverprofile=coverage.out -covermode=atomic
 	@cd $(BACKEND_DIR) && \
-		grep -v -E 'meumanga/(cmd/|assets/|internal/app/|internal/infra/(browser|dialog|httpclient|jobstore|opener)/|internal/adapter/sakura/sakura\.go)' \
+		grep -v -E 'meumanga/(cmd/|assets/|internal/app/|internal/infra/(dialog|jobstore|opener)/)' \
 		coverage.out > coverage-pure.out; \
 		total=$$($(GO) tool cover -func=coverage-pure.out | awk '/^total:/ {print substr($$3, 1, length($$3)-1)}'); \
 		echo "cobertura total (pacotes puros): $$total%"; \

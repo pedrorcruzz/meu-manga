@@ -100,9 +100,8 @@ export function AboutSection() {
               Desinstalar o Meu Mangá
             </h2>
             <p className="mt-0.5 text-xs text-neutral-500">
-              Encerra o app e apaga do computador o programa, o histórico, as
-              configurações e a sessão salva. Os mangás que você baixou não são
-              apagados.
+              Encerra o app e apaga do computador o programa, o histórico e as
+              configurações. Os mangás que você baixou não são apagados.
             </p>
           </div>
         </div>
@@ -136,7 +135,7 @@ export function AboutSection() {
               </h2>
               <p className="mt-2 text-sm text-neutral-400">
                 O app é encerrado e apagado deste computador, junto com o
-                histórico, as configurações e a sessão salva.
+                histórico e as configurações.
               </p>
               <p className="mt-2 text-sm font-medium text-neutral-300">
                 Os mangás que você baixou não são apagados.
