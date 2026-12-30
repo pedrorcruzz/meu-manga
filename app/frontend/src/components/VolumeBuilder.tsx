@@ -1221,6 +1221,15 @@ export function VolumeBuilder({
         </div>
       )}
 
+      {/* ── Aviso: montagem salva, mas a fonte não devolveu capítulos agora ─── */}
+      {chapters.length === 0 && volumes.length > 0 && (
+        <p className="rounded-xl border border-amber-800/50 bg-amber-950/40 px-4 py-3 text-sm text-amber-300">
+          O site não devolveu nenhum capítulo agora. Estes volumes vêm da montagem
+          que você salvou antes, e o download pode falhar enquanto a lista de
+          capítulos não voltar.
+        </p>
+      )}
+
       {/* ── Botão de download (página) ──────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-4 border-t border-neutral-800 pt-5">
         <button
