@@ -63,6 +63,11 @@ const (
 	EventJobDone      EventType = "job_done"
 	EventError        EventType = "error"
 	EventPause        EventType = "pause"
+	// EventAppQuit: o app está encerrando (Encerrar da UI ou da bandeja); as
+	// abas abertas se fecham sozinhas.
+	EventAppQuit EventType = "app_quit"
+	// EventAppUninstall: o app está sendo desinstalado (mesma coisa, outra tela).
+	EventAppUninstall EventType = "app_uninstall"
 )
 
 // Event is a single SSE progress message.

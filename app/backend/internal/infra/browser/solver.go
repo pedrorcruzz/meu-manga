@@ -213,3 +213,7 @@ func keyFlags() []string {
 	}
 	return nil
 }
+
+// CloseProfile mata o navegador que estiver usando o perfil (ex.: a janela de
+// verificação aberta), para a pasta poder ser apagada.
+func CloseProfile(profileDir string) { closeProcesses(profileDir, true) }

@@ -16,6 +16,7 @@ import (
 	"meumanga/internal/infra/cookies"
 	"meumanga/internal/infra/imageconv"
 	"meumanga/internal/infra/session"
+	"meumanga/internal/infra/updates"
 	"meumanga/internal/usecase"
 )
 
@@ -39,6 +40,10 @@ type Deps struct {
 	Gate *domain.RateGate
 	// Quit encerra o programa (backend + frontend), liberando as portas.
 	Quit func()
+	// Uninstall encerra e desinstala o programa (apaga a pasta do app).
+	Uninstall func()
+	// Updates diz se saiu versão nova (nil = sem aviso).
+	Updates func(ctx context.Context) updates.Info
 	// Files acessa as páginas já baixadas (preview / apagar).
 	Files FileStore
 	// Editor é o "Consertar volumes": lê/edita a pasta em disco da obra (mover
@@ -121,6 +126,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/settings/pacing", s.getPacing)
 	s.mux.HandleFunc("PUT /api/settings/pacing", s.putPacing)
 	s.mux.HandleFunc("POST /api/quit", s.quit)
+	s.mux.HandleFunc("POST /api/uninstall", s.uninstall)
+	s.mux.HandleFunc("GET /api/update", s.update)
 	s.mux.HandleFunc("GET /api/downloads/{id}/chapters/{idx}/pages", s.listPages)
 	s.mux.HandleFunc("GET /api/downloads/{id}/chapters/{idx}/pages/{name}", s.getPage)
 	s.mux.HandleFunc("DELETE /api/downloads/{id}/chapters/{idx}/pages/{name}", s.deletePage)
@@ -817,6 +824,30 @@ func (s *Server) quit(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Quit != nil {
 		s.deps.Quit()
 	}
+}
+
+// uninstall encerra e desinstala após responder (Configurações → Desinstalar).
+// Os mangás baixados ficam: só a pasta do app (programa, banco, log, sessão) sai.
+func (s *Server) uninstall(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Uninstall == nil {
+		writeError(w, http.StatusNotImplemented, "desinstalar não está disponível")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "desinstalando"})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	s.deps.Uninstall()
+}
+
+// update devolve a versão rodando e, se houver, a última release (aviso de
+// versão nova e link para baixar).
+func (s *Server) update(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Updates == nil {
+		writeJSON(w, http.StatusOK, updates.Info{Current: s.deps.Version, URL: updates.ReleasesURL})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Updates(r.Context()))
 }
 
 // ping é a checagem barata (sem tocar no site) usada para detectar uma instância

@@ -25,17 +25,6 @@ const installedName = "MeuManga.exe"
 // hasShortcutMenu: no Windows a bandeja oferece "Criar atalho na Área de Trabalho".
 const hasShortcutMenu = true
 
-func runningExe() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = r
-	}
-	return exe, nil
-}
-
 // installed diz se o app rodando é o do instalador (na pasta do app).
 func installed(exe, dataDir string) bool {
 	return strings.EqualFold(filepath.Clean(exe), filepath.Clean(filepath.Join(dataDir, installedName)))

@@ -25,6 +25,8 @@ type Engine struct {
 
 	mu      sync.Mutex
 	browser *rod.Browser
+	ua      string // UA com que o browser atual foi lançado
+	pages   int    // páginas abertas (não relança o browser com elas vivas)
 }
 
 // NewEngine builds an Engine; the browser is launched lazily on first use.
@@ -42,14 +44,26 @@ func (e *Engine) Close() {
 	}
 }
 
-func (e *Engine) ensure() (*rod.Browser, error) {
+// ensure devolve o browser, lançado com o UA da sessão. O UA vai na linha de
+// comando (e não só no override por página) porque o override do CDP não chega
+// aos Web Workers: o Sakura roda a prova anti-bot num worker, que via
+// "HeadlessChrome", e o servidor recusava a lista de capítulos com 403.
+// Se o UA da sessão mudou e nenhuma página está aberta, relança.
+func (e *Engine) ensure(ua string) (*rod.Browser, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.browser != nil {
-		return e.browser, nil
+		if e.ua == ua || e.pages > 0 {
+			return e.browser, nil
+		}
+		_ = e.browser.Close()
+		e.browser = nil
 	}
 	l := launcher.New().Headless(e.headless).Leakless(false).
 		Set("disable-blink-features", "AutomationControlled")
+	if ua != "" {
+		l = l.Set("user-agent", ua)
+	}
 	if e.bin != "" {
 		l = l.Bin(e.bin)
 	}
@@ -62,6 +76,7 @@ func (e *Engine) ensure() (*rod.Browser, error) {
 		return nil, fmt.Errorf("connect browser: %w", err)
 	}
 	e.browser = b
+	e.ua = ua
 	return b, nil
 }
 
@@ -71,7 +86,7 @@ func (e *Engine) Open(ctx context.Context, host string) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := e.ensure()
+	b, err := e.ensure(sess.UserAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -83,12 +98,23 @@ func (e *Engine) Open(ctx context.Context, host string) (*Page, error) {
 		return nil, err
 	}
 	rp = rp.Context(ctx)
+	// o override sem UserAgentMetadata zera navigator.userAgentData.brands,
+	// sinal clássico de robô: manda as client hints coerentes com o UA
 	if err := rp.SetUserAgent(&proto.NetworkSetUserAgentOverride{
 		UserAgent: sess.UserAgent, AcceptLanguage: "pt-BR",
+		UserAgentMetadata: uaMetadata(sess.UserAgent),
 	}); err != nil {
+		_ = rp.Close()
 		return nil, err
 	}
-	return &Page{rod: rp}, nil
+	e.mu.Lock()
+	e.pages++
+	e.mu.Unlock()
+	return &Page{rod: rp, done: func() {
+		e.mu.Lock()
+		e.pages--
+		e.mu.Unlock()
+	}}, nil
 }
 
 func injectCookies(b *rod.Browser, host string, cookies map[string]string) error {
@@ -107,11 +133,18 @@ func injectCookies(b *rod.Browser, host string, cookies map[string]string) error
 
 // Page wraps a rod page with the helpers the adapters need.
 type Page struct {
-	rod *rod.Page
+	rod  *rod.Page
+	done func()
+	once sync.Once
 }
 
 // Close disposes the page.
-func (p *Page) Close() { _ = p.rod.Close() }
+func (p *Page) Close() {
+	_ = p.rod.Close()
+	if p.done != nil {
+		p.once.Do(p.done)
+	}
+}
 
 var challengeTitle = []string{"just a moment", "um momento", "attention required", "checking"}
 

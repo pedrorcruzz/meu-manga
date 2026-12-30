@@ -8,7 +8,7 @@
 #   - macOS:   Meu Mangá.app universal (Apple Silicon + Intel) dentro de um .dmg
 #   - Linux:   .AppImage (clique duplo) + .tar.gz com o binário puro
 # Cada pacote é um binário só: o backend Go serve a API e a UI (SPA embutida) e fica na
-# bandeja do sistema com "Abrir" e "Sair". Só depois dos três builds darem certo é que o
+# bandeja do sistema com "Abrir" e "Encerrar". Só depois dos três builds darem certo é que o
 # GitHub Release estável é publicado, com os pacotes anexados.
 name: release
 
@@ -160,6 +160,6 @@ jobs:
             | **macOS** (Apple Silicon e Intel) | `MeuManga-*-macos.dmg` | Abra o `.dmg`, arraste o **Meu Mangá** para Aplicativos. Na 1ª vez: botão direito → **Abrir** |
             | **Linux** | `MeuManga-*-linux-x86_64.AppImage` | `chmod +x` no arquivo e dê dois cliques (ou use o `.tar.gz`) |
 
-            O app abre no navegador e fica com o ícone na bandeja do sistema (barra de menu no Mac). Para encerrar, use **Sair** no ícone ou o botão **Encerrar** dentro do app.
+            O app abre no navegador e fica com o ícone na bandeja do sistema (barra de menu no Mac). Para encerrar, use **Encerrar** no ícone ou o botão **Encerrar** dentro do app. Versão nova sai aqui: o app avisa, e é só instalar por cima. Para desinstalar, use **Desinstalar Meu Mangá…** no ícone ou o fim das **Configurações**.
 
             **SHA:** `${{ needs.version.outputs.sha }}`

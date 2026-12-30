@@ -2,7 +2,7 @@
 // frontend): bandeja do sistema, executável do Windows e bundle do macOS.
 package assets
 
-import _ "embed"
+import "embed"
 
 // TrayPNG é o ícone da bandeja/barra de menu (macOS e Linux).
 //
@@ -18,3 +18,10 @@ var IconICO []byte
 //
 //go:embed icon.png
 var IconPNG []byte
+
+// Menu guarda os ícones dos itens do menu da bandeja (menu/<nome>-16.png e
+// -32.png): glifos Lucide pretos com transparência, gerados por
+// scripts/tray-icons.mjs. A bandeja recolore por sistema.
+//
+//go:embed menu/*.png
+var Menu embed.FS
